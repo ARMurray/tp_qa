@@ -131,6 +131,7 @@ REPORTED_CRS = "EPSG:4269"  # matches build_training_bins.py exactly
 HOW_CORRECTED_MODEL = "Model"
 HOW_CORRECTED_MANUAL = "Manual_Review"
 HOW_CORRECTED_VIEWER = "Viewer"   # viewer/ verdicts (review round 900), any parcel or a clicked point
+VIEWER_ROUND = 900                # viewer/verdicts.py VIEWER_ROUND
 
 # Columns this script is allowed to write on a master row. Everything else
 # on the row (the CWNS attribute columns) is left untouched.
@@ -143,7 +144,35 @@ VERDICT_COLUMNS = [
     # split-parcel plants; read by build_training_bins -> 06b (extra parcels
     # are not negatives) and by 13 (the verified plant's site outline).
     "Site_UUIDs",
+    # Who decided, and when (added 2026-11-30). Verified_By is the channel, not
+    # a person: review_round_<N> for a review-app round, viewer for the viewer
+    # (round 900); a future public web app gets its own value. Verified_At is
+    # the verdict's own timestamp (UTC, ISO 8601), not the date of this run.
+    "Verified_By", "Verified_At",
 ]
+
+# Where the plant's CURRENT location came from (added 2026-11-30), recomputed
+# for every verified row on every run from the row's final point, so rows
+# verified before these columns existed are filled too. Same definitions as
+# 13_build_corrected_output.add_provenance (loc_sources / nearest_source):
+#   Location_Sources           every source with a location within
+#                              LOC_SOURCE_M of the final point, '+'-joined
+#                              (e.g. cwns_point+icis_fac_frs); empty = none
+#   Location_Nearest_Source    the closest source (ties within 1 m joined)
+#   Location_Nearest_Source_m  its distance
+# Sources come from correction/data/candidates/plant_seeds.csv (tracked in
+# git): cwns_point = the CWNS coordinates, cwns_addr = the CWNS address
+# geocode, icis_* = ICIS-NPDES. Model-decided rows are left null here; 13's
+# output carries theirs.
+SOURCE_COLUMNS = ["Location_Sources", "Location_Nearest_Source", "Location_Nearest_Source_m"]
+LOC_SOURCE_M = 250.0          # keep equal to 13_build_corrected_output.LOC_SOURCE_M
+SEEDS_CSV = Path(__file__).resolve().parents[2] / "correction" / "data" / "candidates" / "plant_seeds.csv"
+
+
+def verified_by(review_round) -> str | None:
+    if review_round is None or pd.isna(review_round):
+        return None
+    return "viewer" if int(review_round) == VIEWER_ROUND else f"review_round_{int(review_round)}"
 
 
 def site_uuids(primary, extras) -> str | None:
@@ -382,6 +411,8 @@ def build_updates(df: pd.DataFrame, points: dict) -> pd.DataFrame:
                 "Original_Correct": "Yes", "Corrected": "No",
                 "Corrected_X": None, "Corrected_Y": None, "How_Corrected": None,
                 "Site_UUIDs": site_uuids(r.get("reported_ll_uuid"), extras),
+                "Verified_By": verified_by(r.get("review_round")),
+                "Verified_At": r.get("reviewed_at"),
             })
             continue
 
@@ -398,6 +429,8 @@ def build_updates(df: pd.DataFrame, points: dict) -> pd.DataFrame:
                               else HOW_CORRECTED_MANUAL),
             "Site_UUIDs": (site_uuids(r.get("selected_ll_uuid"), extras)
                            if verdict == "candidate_correct" else None),
+            "Verified_By": verified_by(r.get("review_round")),
+            "Verified_At": r.get("reviewed_at"),
         })
 
     return pd.DataFrame(rows, columns=["CWNS_ID"] + VERDICT_COLUMNS)
@@ -471,6 +504,59 @@ def apply_updates(existing, updates: pd.DataFrame):
         geometry=gpd.points_from_xy(lon, lat),
         crs=REPORTED_CRS,
     ), len(updates)
+
+
+def _hav_m(lat1, lon1, lat2, lon2):
+    import numpy as np
+    lat1, lon1, lat2, lon2 = (np.radians(np.asarray(v, dtype=float)) for v in (lat1, lon1, lat2, lon2))
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 6371008.8 * 2 * np.arcsin(np.sqrt(a))
+
+
+def add_location_sources(gdf, seeds_csv: Path = SEEDS_CSV):
+    """SOURCE_COLUMNS for every verified row, from its final point (the layer's geometry). A plant with
+    no cwns_point seed (plant_seeds.csv is built from the V2 database, which lacks a few hundred master
+    plants) gets one from its Original_X/Y, as seed_sites.load_seeds does."""
+    out = gdf.copy()
+    for c in SOURCE_COLUMNS:
+        out[c] = pd.Series([None] * len(out), dtype="float64" if c.endswith("_m") else "object")
+    if not seeds_csv.exists():
+        print(f"  WARNING: {seeds_csv} not found -- {', '.join(SOURCE_COLUMNS)} left empty")
+        return out
+    ver = out[out["Verified"] == "Yes"]
+    ver = ver[ver.geometry.notna() & ~ver.geometry.is_empty]
+    if ver.empty:
+        return out
+    pts = pd.DataFrame({"CWNS_ID": ver["CWNS_ID"].astype(str).values,
+                        "flat": ver.geometry.y.values, "flon": ver.geometry.x.values})
+    seeds = pd.read_csv(seeds_csv, usecols=["cwns_id", "source", "lat", "lon"], dtype={"cwns_id": str})
+    seeds = seeds.rename(columns={"cwns_id": "CWNS_ID"})
+    seeds = seeds[seeds["CWNS_ID"].isin(set(pts["CWNS_ID"]))]
+    have_pt = set(seeds.loc[seeds["source"] == "cwns_point", "CWNS_ID"])
+    orig = out[out["CWNS_ID"].astype(str).isin(set(pts["CWNS_ID"]) - have_pt)]
+    if len(orig) and {"Original_X", "Original_Y"} <= set(orig.columns):
+        add = pd.DataFrame({"CWNS_ID": orig["CWNS_ID"].astype(str).values, "source": "cwns_point",
+                            "lat": pd.to_numeric(orig["Original_Y"], errors="coerce").values,
+                            "lon": pd.to_numeric(orig["Original_X"], errors="coerce").values}).dropna()
+        seeds = pd.concat([seeds, add], ignore_index=True)
+    d = seeds.merge(pts, on="CWNS_ID")
+    d["dist"] = _hav_m(d["flat"], d["flon"], d["lat"], d["lon"])
+    d = d.dropna(subset=["dist"])
+    join = lambda g: "+".join(sorted(set(g)))   # noqa: E731
+    near = d[d["dist"] <= LOC_SOURCE_M].groupby("CWNS_ID")["source"].agg(join)
+    dmin = d.groupby("CWNS_ID")["dist"].min()
+    lead = d[d["dist"] <= d["CWNS_ID"].map(dmin) + 1.0].groupby("CWNS_ID")["source"].agg(join)
+    ids = out["CWNS_ID"].astype(str)
+    is_ver = out.index.isin(ver.index)
+    out.loc[is_ver, "Location_Sources"] = ids[is_ver].map(near).fillna("").values
+    out.loc[is_ver, "Location_Nearest_Source"] = ids[is_ver].map(lead).values
+    out.loc[is_ver, "Location_Nearest_Source_m"] = ids[is_ver].map(dmin.round(1)).values
+    n = int(is_ver.sum())
+    print(f"  location sources: {n:,} verified row(s); with a source within {LOC_SOURCE_M:.0f} m: "
+          f"{int((out.loc[is_ver, 'Location_Sources'] != '').sum()):,}; nearest source: " +
+          ", ".join(f"{k} {v:,}" for k, v in out.loc[is_ver, "Location_Nearest_Source"]
+                    .fillna("(none)").value_counts().head(6).items()))
+    return out
 
 
 def write_recall_failures(verdicts: pd.DataFrame, out_dir: Path) -> int:
@@ -573,6 +659,7 @@ def main():
 
     out_gdf, n_applied = apply_updates(existing, updates)
     print(f"\nApplied {n_applied} update(s).")
+    out_gdf = add_location_sources(out_gdf)
     summarize(out_gdf, "after ")
 
     if args.dry_run:

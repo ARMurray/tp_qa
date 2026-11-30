@@ -124,6 +124,16 @@ master they are `Verified = Yes` with `How_Corrected = "Viewer"`. They do
 **not** enter the move-rule calibration or the audit (those need randomly
 chosen plants; `calibrate_move_rule.py` only reads the rounds it is given).
 
+**Saved verdicts show on the map at once** (2026-11-30, `pending.py`). Until
+`close_round` folds them into the master and 13 is rebuilt, every saved
+verdict the map's data does not reflect yet -- viewer or review app, not
+holdout, not needs_info -- is drawn in the **Saved, not yet published** legend
+group (purple), where the verdict puts the plant, with a move line from the
+reported point. Nothing is written by this; it is display only. In a
+multi-source output the "reported parcel" is the CWNS point's own parcel
+(`cwns_point_ll_uuid`), so "reported is correct" always means the CWNS
+coordinates.
+
 A plant already in app.db under another round -- reviewed there, or queued
 and unreviewed (round 6) -- cannot be changed from the viewer; use the review
 app. **Undo** removes a viewer verdict from app.db; after `close_round` the
