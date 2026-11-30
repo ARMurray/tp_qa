@@ -231,8 +231,8 @@ def main():
                     help="don't fetch NAIP tiles. The slow step -- skip it "
                          "when re-running to fix something downstream.")
     ap.add_argument("--publish-agol", action="store_true",
-                    help="afterwards, update the ArcGIS Online copies (sync/publish_agol.py; "
-                         "a dataset whose source has not changed is skipped)")
+                    help="afterwards, build the ArcGIS Online zips (sync/publish_agol.py) and print "
+                         "the upload command (it needs an interactive sign-in)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print every command without running any of them")
     args = ap.parse_args()
@@ -331,10 +331,16 @@ def main():
             print("\n  SKIPPING publish_agol -- the master update failed.")
             results.append(("publish_agol", False, "skipped: master update failed"))
         else:
-            argv = ["-m", "sync.publish_agol"] + (["--build-only"] if args.dry_run else [])
+            # Builds the zips here; uploading needs a sign-in (--pro or --client-id), which is
+            # interactive, so it is printed rather than run unless a client id is remembered.
+            argv = ["-m", "sync.publish_agol", "--build-only"]
             ok = run("5    publish_agol -- ArcGIS Online copies of the master and 13's output",
                      argv, APP_ROOT, args.dry_run)
-            results.append(("publish_agol", ok, "data/agol_items.json"))
+            results.append(("publish_agol", ok, "zips built -- upload: see below"))
+            print("\n  To upload them to ArcGIS Online (PIV sign-in), from review_app/:\n"
+                  "    python -m sync.publish_agol --upload-only --client-id <ID>\n"
+                  "  or in ArcGIS Pro's Python, signed in to Pro:\n"
+                  "    <Pro python> -m sync.publish_agol --upload-only --pro")
 
     # ---- summary + what to do next -------------------------------------
     print(f"\n{'=' * 72}\n=== round {args.round} summary ===\n{'=' * 72}")
