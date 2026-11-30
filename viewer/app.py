@@ -35,6 +35,7 @@ from starlette.staticfiles import StaticFiles
 
 import build_data
 import explore
+import pending
 import verdicts
 from starlette.concurrency import run_in_threadpool
 
@@ -47,25 +48,66 @@ _dets: bytes = b""
 _meta: dict = {}
 _plant_xy = None            # (ids, states, lon, lat) numpy arrays, for "which state is this view in"
 _by_id: dict = {}
+_base: dict = {}            # plant records as the 13 output has them, before pending verdicts
+_data: dict = {}
 SCORED = explore.Scored()
 PARCELS = explore.Parcels()
 
 
+def _point_of_parcel(state, uuid):
+    """(lat, lon) of a parcel's point-on-surface -- the point update_master_locations writes for a
+    candidate_correct verdict (GEOS PointOnSurface there and here). None when the lookup fails."""
+    if not state or not uuid:
+        return None
+    try:
+        from shapely.geometry import shape
+        feats = PARCELS.by_uuids(state, [uuid])
+        if not feats or not feats[0].get("geometry"):
+            return None
+        pt = shape(feats[0]["geometry"]).representative_point()
+        return pt.y, pt.x
+    except Exception as e:
+        print(f"[viewer] parcel point for {uuid} ({state}) failed: {e}")
+        return None
+
+
+def _refresh_pending() -> None:
+    """Overlay saved verdicts the map's data does not reflect yet (pending.py), re-serialize."""
+    global _payload, _meta, _by_id
+    try:
+        saved = verdicts.status()
+    except Exception as e:
+        print(f"[viewer] app.db unreadable, no pending verdicts shown: {e}")
+        saved = {}
+    over = pending.apply(_base, saved, _data.get("built"), _point_of_parcel)
+    plants = [over.get(p["id"], p) for p in _data["plants"]]
+    counts: dict = {}
+    for p in plants:
+        counts[p["status"]] = counts.get(p["status"], 0) + 1
+    d = {**_data, "plants": plants, "counts": counts}
+    with _lock:
+        _payload = json.dumps(d, separators=(",", ":")).encode("utf-8")
+        _meta = {**_meta, **{k: d[k] for k in ("source", "cutoff", "counts")}}
+        _by_id = {p["id"]: p for p in plants}
+    if over:
+        print(f"[viewer] pending verdicts shown: {len(over)}")
+
+
 def load() -> None:
-    global _payload, _sites, _dets, _meta, _plant_xy, _by_id
+    global _sites, _dets, _plant_xy, _base, _data
     d = build_data.build()
     sites = build_data.build_sites()
     dets = build_data.build_detections()
     with _lock:
-        _payload = json.dumps(d, separators=(",", ":")).encode("utf-8")
+        _data = d
+        _base = {p["id"]: p for p in d["plants"]}
         _sites = json.dumps(sites, separators=(",", ":")).encode("utf-8")
         _dets = json.dumps(dets, separators=(",", ":")).encode("utf-8")
-        _meta = {k: d[k] for k in ("source", "cutoff", "counts")}
         import numpy as np
-        _by_id = {p["id"]: p for p in d["plants"]}
         ps = [p for p in d["plants"] if p["lat"] is not None]
         _plant_xy = (np.array([p["state"] or "" for p in ps]),
                      np.array([p["lon"] for p in ps]), np.array([p["lat"] for p in ps]))
+    _refresh_pending()
     SCORED.load()
     _meta["explore"] = SCORED.source
     print(f"[viewer] explore: {SCORED.source}")
@@ -184,20 +226,23 @@ async def verdict_status(request):
 async def verdict_save(request):
     payload = await request.json()
     pid = str(payload.get("cwns_id") or "")
-    plant = _by_id.get(pid)
+    plant = _base.get(pid)          # the model's record, not a pending overlay of an earlier verdict
     try:
         row = await run_in_threadpool(verdicts.save, payload, plant, SCORED.candidates_of(pid))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
         return JSONResponse({"error": f"could not write app.db: {e}"}, status_code=500)
-    return JSONResponse({"saved": row})
+    await run_in_threadpool(_refresh_pending)
+    return JSONResponse({"saved": row, "plant": _by_id.get(pid)})
 
 
 async def verdict_undo(request):
     payload = await request.json()
-    ok = await run_in_threadpool(verdicts.undo, str(payload.get("cwns_id") or ""))
-    return JSONResponse({"undone": ok})
+    pid = str(payload.get("cwns_id") or "")
+    ok = await run_in_threadpool(verdicts.undo, pid)
+    await run_in_threadpool(_refresh_pending)
+    return JSONResponse({"undone": ok, "plant": _by_id.get(pid)})
 
 
 async def meta(request):

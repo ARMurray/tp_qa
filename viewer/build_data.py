@@ -212,7 +212,8 @@ def build() -> dict:
         })
 
     counts = df["status"].value_counts().to_dict()
-    return {"source": source, "cutoff": cutoff, "counts": counts, "plants": plants}
+    built = str(df["built"].iloc[0]) if "built" in df.columns and len(df) else None
+    return {"source": source, "cutoff": cutoff, "built": built, "counts": counts, "plants": plants}
 
 
 def build_sites() -> dict:

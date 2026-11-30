@@ -85,12 +85,12 @@ def status() -> dict:
         rows = conn.execute(
             "SELECT cwns_id, review_round, reviewed, plant_verdict, selected_ll_uuid, "
             "site_ll_uuids, truth_latitude, truth_longitude, reviewer_notes, "
-            "reviewed_at, reviewer FROM plants").fetchall()
+            "reviewed_at, reviewer, is_holdout FROM plants").fetchall()
     except sqlite3.OperationalError:
         rows = conn.execute(
             "SELECT cwns_id, review_round, reviewed, plant_verdict, selected_ll_uuid, "
             "NULL AS site_ll_uuids, truth_latitude, truth_longitude, reviewer_notes, "
-            "reviewed_at, reviewer FROM plants").fetchall()
+            "reviewed_at, reviewer, is_holdout FROM plants").fetchall()
     finally:
         conn.close()
     out = {}

@@ -32,6 +32,8 @@ const CLASS_FALLBACK = [229, 231, 235];
 // (red/orange), not assessed is grey. Within a group the hues stay far enough
 // apart to read on both the street and imagery basemaps.
 const GROUPS = [
+  { key: "saved", label: "Saved, not yet published",
+    hint: "A verdict saved in the viewer or the review app that close_round has not folded into the master yet. Shown where the verdict puts the plant" },
   { key: "high", label: "High confidence",
     hint: "A reviewer verified it, or the model is confident (moved at ≥ the cutoff, or kept)" },
   { key: "low", label: "Low confidence",
@@ -40,6 +42,9 @@ const GROUPS = [
     hint: "Outside the model's scope" },
 ];
 const STATUS = {
+  // saved verdicts the map's data does not reflect yet (viewer/pending.py) -- purple, outside every model colour
+  pending_correct:     { group: "saved", label: "Saved – correct",        color: [147, 51, 234],  hint: "Saved as 'reported location is correct'; reaches the master at the next close_round" },
+  pending_corrected:   { group: "saved", label: "Saved – corrected",      color: [216, 180, 254], hint: "Saved with a corrected location (drawn here); reaches the master at the next close_round" },
   // high confidence -- reviewer (greens)
   verified_correct:    { group: "high", label: "Verified – correct",     color: [21, 128, 61],   hint: "A reviewer confirmed the reported location" },
   verified_corrected:  { group: "high", label: "Verified – corrected",   color: [74, 222, 128],  hint: "A reviewer supplied the corrected location" },
@@ -59,7 +64,7 @@ const groupOf = (status) => GROUPS.find((g) => g.key === (STATUS[status] || {}).
 const UNKNOWN_COLOR = [0, 0, 0];
 const SELECTED_COLOR = [255, 255, 0];
 const REPORTED_COLOR = [80, 80, 80];
-const MOVE_STATUSES = new Set(["moved", "verified_corrected"]);
+const MOVE_STATUSES = new Set(["moved", "verified_corrected", "pending_corrected"]);
 const REPORTED_MIN_ZOOM = 9;   // ghost "was here" rings only when zoomed in
 
 const BASEMAPS = {
@@ -562,6 +567,10 @@ function showPanel(p) {
     <div class="detail-title">${esc(p.name || "(no name)")}</div>
     <div class="detail-sub">${esc([p.city, p.county, p.state].filter(Boolean).join(", "))}</div>
     <p class="detail-note">${esc((STATUS[p.status] || {}).hint || "")}${p.reason ? ` — <i>${esc(p.reason)}</i>` : ""}</p>
+    ${p.pv ? `<p class="detail-note"><b>${p.pv.round === VIEWER_ROUND ? "Viewer" : "Review round " + esc(p.pv.round)}</b>, ${esc(String(p.pv.at || "").slice(0, 16).replace("T", " "))}. ` +
+      `Model status before it: ${esc(labelOf(p.pv.was))}.` +
+      (p.pv.unplaced ? ` <span style="color:#b45309">The parcel's point could not be looked up, so it is drawn at its old position.</span>` : "") +
+      (p.pv.notes ? `<br><i>${esc(p.pv.notes)}</i>` : "") + `</p>` : ""}
 
     <div class="detail-section-title">Location</div>
     <dl class="detail-facts">
@@ -865,6 +874,11 @@ function setPickMode(on) {
 function confirmShown(p) {
   // "Shown location is correct": a model move confirms its parcel; anything
   // else shown at the reported point confirms the reported location.
+  if (p.pv) {      // a saved verdict is shown: confirming it repeats it, not "reported is correct"
+    if (p.pv.verdict === "candidate_correct" && p.parcel) return { verdict: "candidate_correct", parcel: p.parcel, sites: [] };
+    if (p.pv.verdict === "truth_outside_candidates") return { verdict: "truth_outside_candidates", lat: p.lat, lon: p.lon, sites: [] };
+    return { verdict: "reported_correct", sites: [] };
+  }
   if (p.status === "moved" && p.parcel) return { verdict: "candidate_correct", parcel: p.parcel, sites: [] };
   return { verdict: "reported_correct", sites: [] };
 }
@@ -931,7 +945,21 @@ async function saveVerdict() {
   const s = d.saved;
   VSTATUS[p.id] = { ...s, viewer: true, locked: false };
   pending = null;
-  statusEl.textContent = `saved: ${p.id} ${s.plant_verdict}`;
+  statusEl.textContent = `saved: ${p.id} ${s.plant_verdict} (shown as pending until close_round)`;
+  replacePlant(d.plant);
+}
+
+// The server answers a save or undo with the plant as the map should now show it (a pending overlay, or
+// the model's record again). Swap it in place so the point, colour and move line change at once.
+function replacePlant(np) {
+  if (!np) { renderVerify(); render(); return; }
+  if (np.pop === null || np.pop === undefined) { np.pop = 0; np.popUnknown = true; }
+  const i = ALL.findIndex((q) => q.id === np.id);
+  if (i >= 0) ALL[i] = np; else ALL.push(np);
+  BY_ID.set(np.id, np);
+  if (selected && selected.id === np.id) selected = np;
+  applyFilters();
+  if (selected && selected.id === np.id) showPanel(np);
   renderVerify();
   render();
 }
@@ -939,9 +967,10 @@ async function saveVerdict() {
 async function undoVerdict() {
   const p = selected;
   if (!confirm("Remove this viewer verdict? (Only undoes it in app.db; if close_round already ran, the master keeps it.)")) return;
-  await fetch("/api/verdict/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwns_id: p.id }) });
+  const r = await fetch("/api/verdict/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwns_id: p.id }) });
+  const d = await r.json().catch(() => ({}));
   delete VSTATUS[p.id];
-  renderVerify();
+  replacePlant(d.plant);
 }
 
 async function loadVerdictStatus() {
