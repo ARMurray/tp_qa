@@ -195,7 +195,11 @@ def build() -> dict:
             "rr": num(r.get("rerank_score"), 3),
             "fb": None if pd.isna(r.get("rerank_fallback")) else bool(r.get("rerank_fallback")),
             "parcel": txt(r.get("moved_to_ll_uuid")),
-            "rparcel": txt(r.get("reported_ll_uuid")),
+            # The CWNS point's own parcel. In multi-source output reported_ll_uuid is the parcel of the site
+            # Stage 1 judged best (it can be another source's), and a "reported is correct" verdict on it would
+            # be saved as "the CWNS coordinates are right". Single-seed output has no cwns_point_ll_uuid.
+            "rparcel": txt(r.get("cwns_point_ll_uuid") if "cwns_point_ll_uuid" in r
+                           else r.get("reported_ll_uuid")),
             "osm": bool(r.get("Has_OSM")) if not pd.isna(r.get("Has_OSM")) else None,
             "pop": num(r.get("pop_served"), 0),
             "tier": txt(r.get("confidence_tier")),
