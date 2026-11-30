@@ -41,6 +41,31 @@ QUEUE COMPOSITION per batch (Phase 3 table):
                before the other slices. The only unbiased read of the move
                rule's precision: uncertain over-samples small margins and
                random rarely lands on a move. Needs a current 13 output.
+               Multi-source: stratified by how the move was made (Stage 1
+               accepting another source's site vs a Stage 2 move), split by
+               --audit-stage2-share; each stratum is a uniform sample of its
+               own moves, and the weights to combine them are written next to
+               the queue (review_queue_round{N}_audit.csv).
+
+MULTI-SOURCE (2026-11-30). Two things the single-seed design got wrong:
+  1. plant_summary's reported_ll_uuid is the parcel of the site Stage 1 judged
+     BEST, which can be an ICIS / CWNS-geocode site, not the CWNS point's
+     parcel. Shown as "the reported location", a reported_correct verdict on it
+     would be written to the master as "the CWNS coordinates are right" while
+     the reviewer was looking at another source's site. Here reported_ll_uuid
+     is reset to the parcel under the CWNS point (01f's seed match); the best
+     site's parcel is kept as stage1_best_ll_uuid. Stage 2 pools can hold the
+     CWNS point's parcel in multi mode, and picking it as a candidate would be
+     recorded as a correction, so it is dropped from the shown candidates: it
+     is on the map as the reported parcel, and "reported location is correct"
+     is the verdict for it.
+  2. A plant Stage 1 accepted at a site WITHOUT the CWNS point (13 moves it:
+     loc_basis stage1_accept_seed) had no candidates, so it became a
+     confirm_reported task and the audit could not sample it. It is now a
+     candidate_pick task (site_pick in site_task): the accepted site's parcel
+     plus the plant's other Stage 1 sites, the CWNS point's parcel drawn as
+     the reported one. Picking the accepted site confirms the move;
+     "reported location is correct" rejects it.
 
 Usage:
     python 10_build_review_queue.py --states OH,MS,DE --round 1
@@ -281,6 +306,88 @@ def build_confirm_reported_rows(plant_summary: pd.DataFrame,
     return rows[[c for c in keep_cols if c in rows.columns]]
 
 
+def load_cwns_point_parcels(plant_summary: pd.DataFrame) -> pd.Series:
+    """CWNS_ID -> ll_uuid of the parcel the CWNS point falls on, from 01f's seed -> parcel match (the same
+    lookup 13's add_provenance uses for cwns_point_ll_uuid). Missing = the point is on no parcel."""
+    import seed_sites as SS
+    states = sorted(plant_summary["STATE_CODE"].dropna().astype(str).unique())
+    _, sp = SS.load_sites(states=states, cwns_ids=set(plant_summary["CWNS_ID"].astype(str)))
+    sp = sp[sp["source"] == "cwns_point"].drop_duplicates("CWNS_ID")
+    return sp.set_index(sp["CWNS_ID"].astype(str))["ll_uuid"].astype(str)
+
+
+def apply_multi_reported(plant_summary: pd.DataFrame, cwns_parcel: pd.Series) -> pd.DataFrame:
+    """Multi-source: reported_ll_uuid := the CWNS point's parcel (module docstring, point 1)."""
+    ps = plant_summary.copy()
+    ps["stage1_best_ll_uuid"] = ps["reported_ll_uuid"]
+    ps["reported_ll_uuid"] = ps["CWNS_ID"].astype(str).map(cwns_parcel)
+    differs = ps["stage1_best_ll_uuid"].notna() & (
+        ps["stage1_best_ll_uuid"].astype(str) != ps["reported_ll_uuid"].fillna("").astype(str))
+    print(f"  Multi-source: reported parcel reset to the CWNS point's parcel; "
+          f"{int(differs.sum()):,} plant(s) had another site's parcel there "
+          f"({int(ps['reported_ll_uuid'].isna().sum()):,} CWNS points on no parcel)")
+    return ps
+
+
+def seed_accept_ids(plant_summary: pd.DataFrame) -> set:
+    """Plants Stage 1 accepted at a site WITHOUT the CWNS point -- 13's seed_move rule, same test."""
+    if "accepted_sources" not in plant_summary.columns:
+        return set()
+    acc = plant_summary["accepted_sources"]
+    m = ((plant_summary["trigger_reason"] == "none") & acc.notna()
+         & ~acc.fillna("").astype(str).str.contains("cwns_point"))
+    return set(plant_summary.loc[m, "CWNS_ID"].astype(str))
+
+
+def _hav_m(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = (np.radians(pd.to_numeric(v, errors="coerce").astype(float))
+                              for v in (lat1, lon1, lat2, lon2))
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 6371008.8 * 2 * np.arcsin(np.sqrt(a))
+
+
+def build_site_pick_rows(plant_summary: pd.DataFrame, sites: pd.DataFrame,
+                         cwns_ids: set) -> pd.DataFrame:
+    """candidate_pick rows for Stage 1 seed-site accepts: rank 1 is the accepted site's parcel, then the
+    plant's other Stage 1 sites by Stage 1 score. Sites on the CWNS point's parcel are left out (that parcel is
+    the reported one on the map). No Stage 2 scores; distance_m is from the CWNS point."""
+    ps = plant_summary[plant_summary["CWNS_ID"].astype(str).isin(cwns_ids)].copy()
+    ps["CWNS_ID"] = ps["CWNS_ID"].astype(str)
+    s = sites.copy()
+    s["CWNS_ID"] = s["CWNS_ID"].astype(str)
+    s = s[s["CWNS_ID"].isin(cwns_ids) & s["rep_ll_uuid"].notna()]
+    s = s.merge(ps[["CWNS_ID", "STATE_CODE", "accepted_site_id", "reported_ll_uuid",
+                    "LATITUDE", "LONGITUDE"]], on="CWNS_ID", how="inner")
+    s["ll_uuid"] = s["rep_ll_uuid"].astype(str)
+    s = s[s["ll_uuid"] != s["reported_ll_uuid"].fillna("").astype(str)]
+    s["_accepted"] = s["site_id"] == s["accepted_site_id"]
+    s = s.sort_values(["CWNS_ID", "_accepted", "stage1_prob_correct"], ascending=[True, False, False])
+    s = s.drop_duplicates(["CWNS_ID", "ll_uuid"])
+    s["candidate_rank"] = s.groupby("CWNS_ID").cumcount() + 1
+    s = s[s["candidate_rank"] <= TOP_K_SHOWN].copy()
+    lost = cwns_ids - set(s.loc[s["_accepted"], "CWNS_ID"])
+    if lost:
+        print(f"  WARNING: {len(lost)} seed-site accept(s) have no accepted-site parcel to show "
+              f"(e.g. {sorted(lost)[:5]}); their rows are built without it")
+    s["distance_m"] = _hav_m(s["LATITUDE"], s["LONGITUDE"], s["site_lat"], s["site_lon"]).round(0)
+    s["within_1km"] = s["distance_m"] <= 1000
+    s["within_5km"] = s["distance_m"] <= 5000
+    s["stage2a_score"] = np.nan
+    s["stage2b_score"] = np.nan
+    s["score_margin"] = np.nan
+    s["rerank_fallback"] = False
+    s["review_task"] = "candidate_pick"
+    s["site_task"] = "site_pick"
+    s["osm_ww"] = s["osm_site"] if "osm_site" in s.columns else pd.NA
+    keep = ["CWNS_ID", "STATE_CODE", "ll_uuid", "candidate_rank", "stage2a_score", "stage2b_score",
+            "score_margin", "rerank_fallback", "review_task", "site_task", "distance_m",
+            "within_1km", "within_5km", "osm_ww"]
+    out = attach_candidate_od(s[keep].reset_index(drop=True))
+    print(f"  Seed-site accepts as candidate_pick: {out['CWNS_ID'].nunique():,} plant(s), "
+          f"{len(out):,} site candidate(s)")
+    return out
+
+
 def classify_uncertain(plant_summary: pd.DataFrame, cand_pick_rows: pd.DataFrame,
                        stage2a_threshold: float | None) -> set:
     """Plants eligible for the 'uncertain' slice -- candidate_pick only, per
@@ -373,13 +480,21 @@ def load_previously_reviewed_ids() -> set:
     return ids
 
 
-def draw_audit(n: int, plant_summary: pd.DataFrame, flagged_with_cands: set,
+AUDIT_STRATA = {"stage1_accept_seed": "stage1_site", "stage2_move": "stage2"}
+
+
+def draw_audit(n: int, plant_summary: pd.DataFrame, pickable: set,
                holdout_ids: set, reranked_summary: Path, rng,
-               allow_stale: bool) -> set:
-    """Uniform random sample of n plants that 13 marked status == 'moved',
-    restricted to plants still in the pool (not reviewed before, not holdout)
-    and with candidates to pick from -- the moved-to parcel is #1 of the five
-    shown, so the reviewer judges the move by picking the true parcel."""
+               allow_stale: bool, stage2_share: float = 0.5) -> tuple[set, pd.DataFrame]:
+    """Random sample of n plants that 13 marked status == 'moved', restricted to plants still in the pool
+    (not reviewed before, not holdout) and with candidates to pick from -- the moved-to parcel is among those
+    shown (the app shows audit candidates shuffled and unscored), so the reviewer judges the move by picking
+    the true parcel.
+
+    Multi-source: stratified by loc_basis -- Stage 1 accepting another source's site (stratum stage1_site) vs a
+    Stage 2 move (stage2) -- with round(n * stage2_share) drawn from stage2. Each stratum is a uniform sample of
+    ITS eligible moves; weight = eligible / drawn is what combines them into one national rate. Single-seed: one
+    stratum, as before. Returns (chosen ids, one row per chosen plant with stratum and weight)."""
     path = C.OUTPUT_DIR / "cwns_corrected_locations.parquet"
     if not path.exists():
         print(f"ERROR: --audit-size needs 13's output at {path}. Run "
@@ -394,23 +509,54 @@ def draw_audit(n: int, plant_summary: pd.DataFrame, flagged_with_cands: set,
     out = pd.read_parquet(path)
     moved = out.loc[out["status"] == "moved"].copy()
     moved["CWNS_ID"] = moved["CWNS_ID"].astype(str)
+    if "loc_basis" in moved.columns:
+        moved["audit_stratum"] = moved["loc_basis"].map(AUDIT_STRATA).fillna("other")
+    else:
+        moved["audit_stratum"] = "stage2"
     pool = set(moved["CWNS_ID"]) & set(plant_summary["CWNS_ID"].astype(str))
-    pool &= set(map(str, flagged_with_cands))
+    pool &= set(map(str, pickable))
     pool -= set(map(str, holdout_ids))
-    print(f"\nAudit slice: {len(moved):,} plant(s) moved in {path.name} "
-          f"(cutoff {moved['move_cutoff'].iloc[0] if 'move_cutoff' in moved and len(moved) else '?'}); "
+    moved["eligible"] = moved["CWNS_ID"].isin(pool)
+    cut = moved["move_cutoff"].iloc[0] if "move_cutoff" in moved and len(moved) else "?"
+    print(f"\nAudit slice: {len(moved):,} plant(s) moved in {path.name} (cutoff {cut}); "
           f"{len(pool):,} eligible (not reviewed before, not holdout, with candidates)")
-    pool = sorted(pool)
-    rng.shuffle(pool)
-    chosen = set(pool[:n])
-    if len(chosen) < n:
-        print(f"  NOTE: only {len(chosen)} eligible -- audit slice is short of {n}")
+
+    strata = sorted(moved["audit_stratum"].unique())
+    if len(strata) == 1:
+        want = {strata[0]: n}
+    else:
+        n2 = int(round(n * stage2_share)) if "stage2" in strata else 0
+        others = [s for s in strata if s != "stage2"]
+        want = {"stage2": n2} if "stage2" in strata else {}
+        # what is left goes to the other strata (stage1_site; 'other' only if 13 grows a new basis)
+        left = n - n2
+        for i, s in enumerate(others):
+            want[s] = left // len(others) + (1 if i < left % len(others) else 0)
+
+    chosen, rows = set(), []
+    for s in strata:
+        elig = sorted(moved.loc[(moved["audit_stratum"] == s) & moved["eligible"], "CWNS_ID"])
+        rng.shuffle(elig)
+        pick = elig[:want.get(s, 0)]
+        n_moved = int((moved["audit_stratum"] == s).sum())
+        w = len(elig) / len(pick) if pick else np.nan
+        print(f"  {s:<12} moved {n_moved:>6,}  eligible {len(elig):>6,}  drawn {len(pick):>4} "
+              f"(target {want.get(s, 0)})  weight {w:.1f}")
+        if len(pick) < want.get(s, 0):
+            print(f"    NOTE: only {len(pick)} eligible -- {s} is short of {want.get(s, 0)}")
+        chosen |= set(pick)
+        rows += [(cw, s, len(elig), len(pick), w) for cw in pick]
+    side = pd.DataFrame(rows, columns=["CWNS_ID", "audit_stratum", "stratum_eligible",
+                                       "stratum_drawn", "weight"])
+    extra = [c for c in ["STATE_CODE", "pop_band", "loc_basis", "moved_m", "loc_sources",
+                         "nearest_source", "dist_to_final_cwns_addr_m"] if c in moved.columns]
+    side = side.merge(moved[["CWNS_ID"] + extra], on="CWNS_ID", how="left")
     if "pop_band" in moved.columns and chosen:
-        bands = moved[moved["CWNS_ID"].isin(chosen)]["pop_band"].value_counts()
-        allb = moved[moved["CWNS_ID"].isin(set(pool))]["pop_band"].value_counts()
+        bands = side["pop_band"].value_counts()
+        allb = moved[moved["eligible"]]["pop_band"].value_counts()
         print("  by population band (audit / eligible): " + ", ".join(
             f"{b} {int(bands.get(b, 0))}/{int(allb.get(b, 0))}" for b in allb.index))
-    return chosen
+    return chosen, side
 
 
 def main():
@@ -430,6 +576,9 @@ def main():
     ap.add_argument("--audit-size", type=int, default=0,
                     help="plants to draw at random from 13's moved plants, "
                          "before the uncertain/random split (default 0)")
+    ap.add_argument("--audit-stage2-share", type=float, default=0.5,
+                    help="multi-source: share of the audit drawn from Stage 2 "
+                         "moves; the rest from Stage 1 seed-site accepts (default 0.5)")
     ap.add_argument("--allow-stale-output", action="store_true",
                     help="with --audit-size: use a 13 output older than "
                          "plant_summary_reranked.parquet")
@@ -511,16 +660,46 @@ def main():
 
     stage2a_threshold = load_stage2a_threshold()
 
+    # ---- Multi-source: the real reported parcel, and Stage 1 seed-site accepts (module docstring) ----
+    site_ids = set()
+    site_rows = pd.DataFrame()
+    if C.MULTI:
+        plant_summary["CWNS_ID"] = plant_summary["CWNS_ID"].astype(str)
+        candidates["CWNS_ID"] = candidates["CWNS_ID"].astype(str)
+        plant_summary = apply_multi_reported(plant_summary, load_cwns_point_parcels(plant_summary))
+        rep_of = plant_summary.set_index("CWNS_ID")["reported_ll_uuid"]
+        on_rep = candidates["ll_uuid"].astype(str) == candidates["CWNS_ID"].map(rep_of).fillna("").astype(str)
+        print(f"  Stage 2 candidates on the CWNS point's parcel, dropped (shown as the reported parcel): "
+              f"{int(on_rep.sum()):,} in {candidates.loc[on_rep, 'CWNS_ID'].nunique():,} plant(s)")
+        candidates = candidates[~on_rep].copy()
+        site_ids = seed_accept_ids(plant_summary)
+        sites_path = inference_dir / "stage1_sites.parquet"
+        if site_ids and not sites_path.exists():
+            print(f"ERROR: {len(site_ids):,} Stage 1 seed-site accepts but no {sites_path}; "
+                  f"run merge_05_shards.py (it writes stage1_sites.parquet)")
+            sys.exit(2)
+        if site_ids:
+            site_rows = build_site_pick_rows(plant_summary, pd.read_parquet(sites_path), site_ids)
+            site_ids = set(site_rows["CWNS_ID"])
+
     # ---- Build both review-task row sets ----
     flagged_with_cands = set(
-        plant_summary.loc[plant_summary["n_candidates"] > 0, "CWNS_ID"])
+        plant_summary.loc[plant_summary["n_candidates"] > 0, "CWNS_ID"]) - site_ids
+    flagged_with_cands &= set(candidates["CWNS_ID"])  # every candidate dropped above -> confirm_reported
     cand_pick_rows = build_candidate_pick_rows(
         plant_summary, candidates[candidates["CWNS_ID"].isin(flagged_with_cands)])
+    cand_pick_rows["site_task"] = "stage2_pick"
+    uncertain_source = cand_pick_rows   # site picks have no Stage 2 scores to be uncertain about
+    if len(site_rows):
+        cand_pick_rows = pd.concat([cand_pick_rows, site_rows], ignore_index=True)
+    pickable = flagged_with_cands | site_ids
 
-    confirm_ids = set(plant_summary["CWNS_ID"]) - flagged_with_cands
+    confirm_ids = set(plant_summary["CWNS_ID"]) - pickable
     confirm_rows = build_confirm_reported_rows(plant_summary, confirm_ids)
+    confirm_rows["site_task"] = "confirm_reported"
     print(f"\nReview tasks: {plant_summary['CWNS_ID'].nunique()} plants -- "
-          f"{len(flagged_with_cands)} candidate_pick, {len(confirm_ids)} confirm_reported")
+          f"{len(flagged_with_cands)} candidate_pick (Stage 2), {len(site_ids)} candidate_pick "
+          f"(Stage 1 seed site), {len(confirm_ids)} confirm_reported")
 
     # ---- Holdout slice (round 1 only) ----
     holdout_ids = load_holdout_unreviewed() if args.round == 1 else set()
@@ -532,15 +711,16 @@ def main():
 
     # ---- Audit: random sample of 13's moved plants, before anything else ----
     audit_selected = set()
+    audit_side = None
     if args.audit_size and not args.keep_selection:
-        audit_selected = draw_audit(args.audit_size, plant_summary, flagged_with_cands,
-                                    holdout_ids, reranked_summary, rng,
-                                    args.allow_stale_output)
+        audit_selected, audit_side = draw_audit(
+            args.audit_size, plant_summary, pickable, holdout_ids, reranked_summary, rng,
+            args.allow_stale_output, args.audit_stage2_share)
 
     # ---- Uncertain / random, drawn from the NON-holdout pool ----
     non_holdout_ids = set(plant_summary["CWNS_ID"]) - holdout_ids - audit_selected
     uncertain_ids = classify_uncertain(
-        plant_summary, cand_pick_rows[cand_pick_rows["CWNS_ID"].isin(non_holdout_ids)],
+        plant_summary, uncertain_source[uncertain_source["CWNS_ID"].isin(non_holdout_ids)],
         stage2a_threshold) & non_holdout_ids
 
     remaining_slots = max(0, args.batch_size - len(holdout_ids) - len(audit_selected))
@@ -634,7 +814,7 @@ def main():
                         "distance_m", "within_1km", "within_5km", "data_quality_score"]
     common_cols = ["CWNS_ID", "STATE_CODE", "ll_uuid", "candidate_rank",
                    "stage2a_score", "stage2b_score", "score_margin",
-                   "rerank_fallback", "review_task"]
+                   "rerank_fallback", "review_task", "site_task"]
     # OD_DISPLAY_COLS: attached by attach_candidate_od() and then dropped right
     # here by an earlier version, which never listed them -- so every review
     # card said "not run" and extract_review_tiles.py could not identify a
@@ -659,6 +839,8 @@ def main():
                        "surface_water_discharge", "requires_npdes", "any_reuse"]
     plant_cols_present = [c for c in PLANT_INFO_COLS if c in plant_summary.columns]
 
+    plant_cols_present += [c for c in ["stage1_best_ll_uuid", "accepted_sources"]
+                           if c in plant_summary.columns]
     queue = queue.merge(
         plant_summary[["CWNS_ID", "LATITUDE", "LONGITUDE", "reported_ll_uuid",
                        "stage1_prob_correct", "trigger_reason"] + plant_cols_present],
@@ -673,6 +855,10 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"review_queue_round{args.round}.parquet"
     queue.to_parquet(out_path, index=False)
+    if audit_side is not None and len(audit_side):
+        side_path = out_dir / f"review_queue_round{args.round}_audit.csv"
+        audit_side.to_csv(side_path, index=False)
+        print(f"Written: {side_path} (audit strata and weights)")
 
     print(f"\n=== Summary ===")
     print(f"  Plants queued : {len(queue_plant_ids)}")

@@ -17,6 +17,9 @@
 #   sbatch --export=ROUND=3,BATCHSIZE=150 10_build_review_queue.slurm
 #   sbatch --export=ROUND=3,KEEP=1 10_build_review_queue.slurm      # rebuild, same plants
 #   sbatch --export=ROUND=6,AUDIT=80 10_build_review_queue.slurm    # + 80 of 13's moved plants
+#   sbatch --export=ROUND=7,AUDIT=100,AUDITS2=0.5 10_build_review_queue.slurm
+#       multi-source: audit split by move type, AUDITS2 = share from Stage 2 moves (default 0.5),
+#       the rest from Stage 1 seed-site accepts; strata + weights in review_queue_round7_audit.csv
 #   sbatch --export=ROUND=3 10_build_review_queue.slurm "OH,MS,DE"   # subset
 #
 # ROUND is required. STATES defaults to _common.sh's INFERENCE_STATES -- the
@@ -64,6 +67,7 @@ CMD="python $SCRIPTS/10_build_review_queue.py --states $STATES_ARG --round $ROUN
 [ -n "${SEED:-}" ]          && CMD="$CMD --seed $SEED"
 [ "${KEEP:-0}" = "1" ]       && CMD="$CMD --keep-selection"
 [ -n "${AUDIT:-}" ]         && CMD="$CMD --audit-size $AUDIT"
+[ -n "${AUDITS2:-}" ]       && CMD="$CMD --audit-stage2-share $AUDITS2"
 
 echo "Running: $CMD"
 eval "$CMD"
