@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>tpqa_master_reference</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="TPQA_MASTER_REFERENCE_files/libs/clipboard/clipboard.min.js"></script>
+<script src="TPQA_MASTER_REFERENCE_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="TPQA_MASTER_REFERENCE_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="TPQA_MASTER_REFERENCE_files/libs/quarto-html/popper.min.js"></script>
+<script src="TPQA_MASTER_REFERENCE_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="TPQA_MASTER_REFERENCE_files/libs/quarto-html/anchor.min.js"></script>
+<link href="TPQA_MASTER_REFERENCE_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="TPQA_MASTER_REFERENCE_files/libs/quarto-html/quarto-syntax-highlighting-64a204ab8560d761af7679ceaba22944.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="TPQA_MASTER_REFERENCE_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="TPQA_MASTER_REFERENCE_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="TPQA_MASTER_REFERENCE_files/libs/bootstrap/bootstrap-215b371544c282197b31c8aa00ce3677.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+
+
+</head>
+
+<body class="fullcontent quarto-light">
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content">
+
+
+
+
+<section id="treatment-plant-qa-tp_qa-master-reference" class="level1">
+<h1>Treatment Plant QA (tp_qa) — Master Reference</h1>
+<p>This document replaces <code>HPC_NOTES.md</code>, <code>MODEL_NOTES.md</code>, <code>RESULTS_NOTES.md</code>, <code>OD_PROJECT_DOCUMENTATION.md</code>, <code>TPQA_PROJECT_STATUS_HPC.md</code>, <code>SESSION_LOG_2026-08-24.md</code>, and <code>REVIEW_LOOP_PLAN.md</code> as the single current-state reference. Where those documents described the R-era pipeline or intermediate designs, this version reflects what’s actually running today, and marks historical material as historical rather than silently dropping it — some of it (hard-negative mining ratios, the Baden Borough case, class-balancing lessons) is still-live design reasoning, not just old numbers.</p>
+<p><strong>Last folded together:</strong> 2026-08-25, after the HPC migration, holdout construction, anti-join patching, the Stage 2b provenance-leak check, and the OH/MS/DE full-universe pilot.</p>
+<hr>
+<section id="the-two-pipelines-and-how-they-connect" class="level2">
+<h2 class="anchored" data-anchor-id="the-two-pipelines-and-how-they-connect">1. The Two Pipelines, and How They Connect</h2>
+<p>This project is two separate codebases that meet at exactly one artifact: a trained YOLO object-detection model, <code>best.pt</code>.</p>
+<pre><code>  detection/pipeline/  (local, Windows, GPU-bound)
+        │
+        │  produces
+        ▼
+     best.pt  ──────────────────────►  correction/  (HPC, Linux, volume-bound)
+                  uploaded manually        consumed by 01b and 01c</code></pre>
+<p><strong><code>detection/pipeline/</code></strong> trains the model that finds treatment-plant infrastructure (aeration basins, clarifiers, digesters) in NAIP aerial imagery. This runs locally — small dataset, GPU-bound, iterative, annotation-in-the-loop. It has its own <code>config.py</code> and its own path conventions, entirely separate from the correction pipeline’s.</p>
+<p><strong><code>correction/</code></strong> is everything that runs on HPC: extracting candidate parcels, running the trained OD model against real plant locations at national scale, and training/serving the three-stage Random Forest architecture (Stage 1 → Stage 2a → Stage 2b) that actually decides whether a reported coordinate is right and, if not, what the correct one is. OD is one input into this — not the whole answer. The original design rationale (from the now-superseded <code>OD_PROJECT_DOCUMENTATION.md</code>):</p>
+<blockquote class="blockquote">
+<p>An existing random-forest model corrects coordinates using text/locational fields alone; approximately 40% of reported plant coordinates are wrong, and this module adds a signal based on actually detecting treatment infrastructure in aerial imagery.</p>
+</blockquote>
+<p>The three-step workflow that document sketched — (1) is the reported location likely correct, (2) if not, narrow candidate parcels within a search radius, (3) run targeted detection against only those candidates — <strong>is</strong> the current Stage 1 / Stage 2a / Stage 2b architecture. It shipped as designed.</p>
+<p><strong>The handoff is manual and one-directional.</strong> <code>04_train_model.py</code> writes <code>weights/best.pt</code> locally; a person copies it to HPC’s model directory. Nothing automates this, and nothing on HPC re-triggers if the local model changes. If OD detection quality is ever suspected as a cause of a correction-pipeline problem, the first question is always “which <code>best.pt</code> is actually deployed” — <code>01b</code>/<code>01c</code> auto-select the most recently modified <code>.pt</code> file, not a pinned version.</p>
+<p><strong>Currently deployed OD model:</strong> 3 classes — <code>aeration_basin</code>, <code>clarifier</code>, <code>digester</code> (class IDs 0/1/2). <code>chlorine_contact</code>, <code>drying_bed</code>, and <code>oxidation_pond</code> were annotated but are excluded from this training round (<code>KEEP_CLASSES</code> filter in <code>04_train_model.py</code>, applied to a copy of the dataset — no annotation work is lost). <code>oxidation_pond</code> specifically needs a larger tile size than the current 200m geometry supports and is deferred to a separate future model, not force-fit into this one.</p>
+<p><strong>Tile geometry / CRS contract</strong> (must match between the two pipelines exactly, since correction/’s <code>01a</code>-<code>01d</code> and detection/’s <code>02_extract_tiles.py</code> both do pixel↔︎lonlat math against it):</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Constant</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>TILE_SIZE_M</code></td>
+<td>200</td>
+</tr>
+<tr class="even">
+<td><code>OVERLAP_PCT</code></td>
+<td>0.33</td>
+</tr>
+<tr class="odd">
+<td><code>STRIDE_M</code></td>
+<td>~134</td>
+</tr>
+<tr class="even">
+<td><code>TARGET_RES_M</code></td>
+<td>0.6</td>
+</tr>
+<tr class="odd">
+<td><code>IMAGE_PX</code></td>
+<td>333</td>
+</tr>
+<tr class="even">
+<td><code>MODEL_IMGSZ</code></td>
+<td>352 (333 rounded up to YOLO’s stride-32 requirement; detected boxes still come back in 333px space)</td>
+</tr>
+<tr class="odd">
+<td><code>EXPORT_CRS</code></td>
+<td>4326 (WGS84)</td>
+</tr>
+<tr class="even">
+<td><code>PROJECTED_CRS</code></td>
+<td>5070 (Albers CONUS, meters)</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+<section id="current-file-tree" class="level2">
+<h2 class="anchored" data-anchor-id="current-file-tree">2. Current File Tree</h2>
+<pre><code>tp_qa/
+│
+├── correction/                              HPC: /work/GRDVULN/correction/scripts/
+│   │
+│   ├── PIPELINE — run in this order
+│   │   ├── 01a_extract_parcels.py(+.slurm)       candidate parcels + NLCD zonal stats, per state
+│   │   ├── 01b_run_object_detection.py(+.slurm)  OD on REPORTED location, using best.pt
+│   │   ├── 01c_run_od_corrected_locations.py(+.slurm)
+│   │   │                                          OD on CORRECTED location — Stage 2b's positive-
+│   │   │                                          side contrastive pair. Reuses 01b's fetch/NMS/
+│   │   │                                          parcel-cap machinery via importlib.
+│   │   ├── 01d_nlcd_topup.py(+.slurm)             small top-up for parcels 01a's k=18 ring missed
+│   │   ├── 02_feature_engineering.py(+.slurm)     plant + parcel features; Stage 1/2 training tables
+│   │   ├── 03_train_stage1.py(+.slurm)            Stage 1 RF — parcel-correctness classifier
+│   │   ├── 04_train_stage2.py(+.slurm)            Stage 2a RF — candidate ranking, no OD
+│   │   ├── 06_build_stage2b_training.py(+.slurm)  builds Stage 2b's OD-aware contrastive training set
+│   │   ├── 07_train_stage2b.py(+.slurm)           Stage 2b RF — final candidate re-rank, OD-aware
+│   │   ├── 08_diagnose_candidate_coverage.py(+.slurm)
+│   │   │                                          k=18 ring's real radius + candidate-pool ceiling
+│   │   ├── 08b_analyze_ring_misses.py(+.slurm)    near/far/wrong-county split — is raising K_RINGS worth it
+│   │   └── 09_build_holdout.py(+.slurm)           samples + freezes the eval holdout
+│   │
+│   ├── SHARED / SUPPORT
+│   │   ├── config.py                    single source of truth: paths, K_RINGS, etc.
+│   │   ├── holdout.py                   exclude_holdout() — fail-closed anti-join (03/04/06/07)
+│   │   ├── model_utils.py               shared preprocessing/CV/threshold logic (03 + 04)
+│   │   ├── build_training_bins.py       builds training_locations.gpkg (classes/corrections layers)
+│   │   ├── 00_build_training_bins.slurm
+│   │   ├── setup_env.sh                 one-time venv build (run once on login node)
+│   │   └── _common.sh                   shared SLURM preamble, sourced by every wrapper
+│   │
+│   └── DIAGNOSTICS / ONE-OFF CHECKS      (investigative tools, not a repeatable pipeline stage)
+│       ├── check_01a_01b_complete.sh(+.slurm)
+│       ├── diagnose_01b_output.py(+.slurm)
+│       ├── diagnose_fetch_failures.py(+.slurm)
+│       ├── diagnose_parcel_duplicates.py(+.slurm)
+│       ├── diagnose_stage1_attrition.py(+.slurm)
+│       ├── list_training_states.py(+.slurm)
+│       ├── inspect_deployed_02.py
+│       └── inspect_stage2_columns.py
+│
+└── detection/
+    └── pipeline/                        local/Windows — never runs on HPC
+        ├── 01_sample_sites.py           live — round-2 training sample (plants + TRI negatives)
+        ├── 02_extract_tiles.py          live — NAIP tile extraction
+        ├── 03_prepare_dataset.py        live — LS label matching, train/val split, dataset.yaml
+        ├── 04_train_model.py            live — YOLOv8s training → weights/best.pt
+        │                                   ★ sole handoff point into correction/
+        ├── 05_run_inference.py          DEPRECATED — standalone local demo, no RF involved
+        └── 06_build_map.py              DEPRECATED — viewer for the old HPC OD-only state pipeline
+                                          (07_run_state_pipeline_hpc.py / config_hpc.py / 
+                                          00_build_full_plant_list_hpc.py / state_fips_hpc.py — 
+                                          all superseded, folded into correction/'s current design)</code></pre>
+<p>Reference files kept alongside code: <code>CWNSDatabaseDictionaryJanuary2025.xlsx</code> (CWNS field dictionary, used throughout <code>01a</code>–<code>09</code>).</p>
+<hr>
+</section>
+<section id="correction-pipeline-architecture" class="level2">
+<h2 class="anchored" data-anchor-id="correction-pipeline-architecture">3. Correction Pipeline Architecture</h2>
+<section id="stage-1-location-confidence-classifier" class="level3">
+<h3 class="anchored" data-anchor-id="stage-1-location-confidence-classifier">Stage 1 — Location Confidence Classifier</h3>
+<p>Binary: is the reported plant location on the correct parcel? Random Forest. Below-threshold plants get flagged for Stage 2.</p>
+</section>
+<section id="stage-2a-candidate-parcel-ranker" class="level3">
+<h3 class="anchored" data-anchor-id="stage-2a-candidate-parcel-ranker">Stage 2a — Candidate Parcel Ranker</h3>
+<p>For flagged plants, searches parcels within <code>K_RINGS</code> (currently 18) H3 res-9 rings of the reported point and scores each by likelihood of being the true location. No OD signal — parcel/LBCS/ownership features only.</p>
+</section>
+<section id="stage-2b-od-aware-final-re-rank" class="level3">
+<h3 class="anchored" data-anchor-id="stage-2b-od-aware-final-re-rank">Stage 2b — OD-Aware Final Re-Rank</h3>
+<p>Takes Stage 2a’s output and re-ranks using OD detection features, sourced from <code>01b</code> (reported-location OD) and <code>01c</code> (corrected-location OD, for the positive side of the contrastive training pair).</p>
+<p><strong>2026-08-25 finding, current model:</strong> the OD-leak concern that motivated checking this (see §6) came back clean — <code>od_ran</code>/<code>od_has_detection</code> don’t appear near the top of permutation importance. But OD features overall aren’t contributing much either (<code>od_max_conf_aeration_basin</code> led the OD features at ~0.005 importance, versus <code>parcel_bbox_max_dim_m</code> at 0.134). Current working conclusion: Stage 2b is mostly re-deriving parcel geometry that Stage 2a already had, not yet earning its OD-aware premise. The review loop (§4) — specifically distribution-matched hard negatives, which <code>06_build_stage2b_training.py</code>’s training-only-plant construction structurally cannot produce — is the intended fix, not a retrain with the current data.</p>
+</section>
+<section id="candidate-search-geometry" class="level3">
+<h3 class="anchored" data-anchor-id="candidate-search-geometry">Candidate search geometry</h3>
+<ul>
+<li>H3 resolution 9, ~174m edge, ~330m per ring step.</li>
+<li><code>K_RINGS = 18</code> measures to roughly 5.4km radius empirically (not the ~10km the original comment claimed — see <code>08_diagnose_candidate_coverage.py</code>’s Q1).</li>
+<li>Coverage ceiling: candidate pool contains the true parcel for ~84.2% of corrections (<code>08</code>’s Q2). The rest split into near-miss (radius problem, <code>08b</code>’s near category), far-miss (same-metro, expensive to fix), and wrong-county/state (no radius fixes this — confirmed case from the R era: CWNS 36007190002, 101 rings / ~33km off).</li>
+<li>43% of reported points land on no parcel at all nationally — this is why Stage 2b’s negatives have to come from ranked candidates, not from improving parcel coverage.</li>
+</ul>
+</section>
+<section id="historical-design-lessons-still-worth-carrying-forward" class="level3">
+<h3 class="anchored" data-anchor-id="historical-design-lessons-still-worth-carrying-forward">Historical design lessons still worth carrying forward</h3>
+<p>From the R-era models (<code>MODEL_NOTES.md</code>, now superseded — the actual thresholds/AUCs below are stale, but the <em>reasons</em> are not):</p>
+<ul>
+<li><strong>Class weights don’t work for this imbalance; per-tree balanced sampling does.</strong> With ~168 positives vs thousands of negatives, class weights adjust the loss but not the split criterion — Gini impurity at each node is still dominated by the majority class, so the model still learns majority-class splits regardless of weight direction. <code>sample.fraction = c(0.5, 0.5)</code>-style equal per-tree sampling was what actually fixed it (confirmed: threshold jumped from 0.057 to 0.298 once this was fixed, reflecting a model that finally made meaningful positive predictions instead of never predicting “correct” at all).</li>
+<li><strong>Hard negative mining matters.</strong> Most parcels are easy negatives (single-family homes) the model learns instantly; the useful signal comes from forcing it to distinguish real treatment-plant parcels from other government/utility/water-adjacent parcels that superficially resemble them.</li>
+<li><strong>Reported-parcel exclusion and candidate competition resolution are both required at inference, not just nice-to-haves.</strong> A plant cannot be “corrected” to its own reported parcel, and when two plants’ candidate lists overlap on the same parcel, it must go to whichever plant scores it higher — resolved only at final-assignment time, keeping the full candidate pool intact for QA. Neither of these exists yet in the new inference pipeline (see §7) and both need to be built in.</li>
+<li><strong>Baden Borough, PA (CWNS 42005015001) — the case that motivated <code>has_ww_keyword</code>.</strong> A plant spanning two parcels, reported location on no parcel. Stage 2 ranked a park (<code>osm_ww=TRUE</code>, wrong parcel) 1st and a <em>different</em> treatment facility across the river 2nd, while the actual correct second parcel — 1.68 acres, real wastewater LBCS signals — ranked 8th, purely because <code>log_gisacre</code> penalized its small size and nothing outweighed that. This is directly relevant to the current Stage 2b result above: <code>parcel_bbox_max_dim_m</code> (a close cousin of <code>log_gisacre</code>) dominating again is the same failure mode recurring, not a new one.</li>
+<li><strong>Geography dummies are a trap.</strong> Passing <code>subdivision</code>/<code>place</code>/<code>county</code> as raw categorical columns exploded feature count into ~1,037 near-useless dummies (nearly all novel at inference, coerced to NA). The boolean aggregates (<code>any_geo_match</code>, <code>sd_match</code>, <code>place_match</code>, <code>county_match</code>) capture the same signal without the explosion — current Python feature engineering uses the aggregate approach, not raw geography columns, for this reason.</li>
+</ul>
+<hr>
+</section>
+</section>
+<section id="the-review-loop-phases-17-per-review_loop_plan.md" class="level2">
+<h2 class="anchored" data-anchor-id="the-review-loop-phases-17-per-review_loop_plan.md">4. The Review Loop (Phases 1–7, per <code>REVIEW_LOOP_PLAN.md</code>)</h2>
+<p>The forward plan for closing the loop between model output and improved training data. <strong>Full phase detail lives in <code>REVIEW_LOOP_PLAN.md</code>’s content, folded in here at a summary level</strong> — consult it directly for the phase-by-phase build order if this summary isn’t enough:</p>
+<ol type="1">
+<li>Frozen holdout (<strong>done</strong> — see §5), anti-joins applied to <code>03</code>/<code>04</code>/<code>06</code>/<code>07</code> (<strong>done</strong>).</li>
+<li>Pilot inference on 2–3 states end-to-end. <strong>This step was never built for the new architecture</strong> — see the gap in §7. Currently in progress: OH/MS/DE full-universe <code>01a</code>→<code>01b</code>→<code>02</code> is done; the actual scoring/ranking/assembly code is not.</li>
+<li><code>12_score_holdout.py</code> — score the frozen holdout once models are holdout-clean. Not yet built. 350 of 425 holdout plants have derivable truth and can score immediately; the 75 unlabeled-bin plants need one-time review first.</li>
+<li><code>10_build_review_queue.py</code> — assemble ranked candidates into a reviewable queue. Not yet built. Also not yet routing holdout plants away from the training feed — important once pilot inference produces output, since every pilot state contains holdout plants.</li>
+<li><code>app.R</code> rewrite. The old <code>app.R</code> and its four upstream R scripts (<code>run_inference_stage1/2/combine.R</code>, <code>build_results.R</code>) are gone — deliberately thrown away, not part of the new design. Nothing has replaced them yet.</li>
+<li><code>11_ingest_review_log.py</code> — fold review verdicts back into training data. Distribution-matched negatives are the point of this step; anything reviewed before it exists (e.g.&nbsp;against an old <code>Version_N</code> R-pipeline output, if that’s ever done as a stopgap) must be tagged and excluded from ingestion, since those negatives match the R pipeline’s candidate distribution — exactly the train/serve mismatch this loop exists to fix.</li>
+<li>Retrain, re-score, repeat. <code>round_manifest.json</code> records provenance per round (holdout checksum, model versions, review-log range).</li>
+</ol>
+<hr>
+</section>
+<section id="the-holdout" class="level2">
+<h2 class="anchored" data-anchor-id="the-holdout">5. The Holdout</h2>
+<p>Built by <code>09_build_holdout.py</code>, frozen once created — plants in it never enter training, in any round. <code>holdout.py</code>’s <code>exclude_holdout()</code> is fail-closed: a missing manifest raises rather than silently training on the holdout.</p>
+<p><strong>Current committed manifest</strong> (2026-08-25, checksum <code>6d300a633b34...</code>): - 425 plants: 300 correct, 50 corrections, 75 unlabeled. - 350 plants have derivable truth and score immediately; 75 (unlabeled bin) need a one-time review before the deployment-distribution error rate is real. - Corrections slice standard error ≈ ±7.1pp at n=50 (worst case); unlabeled slice national error-rate SE ≈ ±5.8pp at n=75. - Growth path: <code>--append-cohort</code>, never <code>--force-resample</code> once training has run against it (contamination is not reversible after that point).</p>
+<p><strong>Two bugs found and fixed in <code>09_build_holdout.py</code> this session</strong> (already applied to the live copy — noted here for provenance, not as an open item): 1. Per-bin RNG seed used Python’s salted <code>hash()</code>, making <code>--seed</code> non-reproducible across processes. Fixed with a stable <code>hashlib.sha256</code>-based seed. 2. The truth-file union with prior contents wasn’t filtered back to current manifest membership, so <code>--force-resample</code> left behind a superseded draw’s rows as live truth — confirmed once (425-plant manifest paired with a 522-row truth file, 172 of them plants already back in training). Fixed: truth is now filtered to manifest membership immediately before every write, under both <code>--force-resample</code> and <code>--append-cohort</code>.</p>
+<hr>
+</section>
+<section id="stage-2b-provenance-leak-check-resolved-2026-08-25" class="level2">
+<h2 class="anchored" data-anchor-id="stage-2b-provenance-leak-check-resolved-2026-08-25">6. Stage 2b Provenance-Leak Check (resolved, 2026-08-25)</h2>
+<p>Standing question from the HPC migration: did Stage 2b’s strong AUC (0.977 spatial CV) reflect real signal, or an <code>01b</code>/<code>01c</code> provenance artifact — i.e., was the model learning “OD was run for this row” (<code>od_ran</code>) as a proxy for the label, rather than learning from what OD actually detected? No prior run had reached permutation importance to check, because every run before the holdout/anti-join patch crashed first.</p>
+<p><strong>Result: clean.</strong> <code>od_ran</code> and <code>od_has_detection</code> don’t appear near the top of permutation importance at all. See §3 for the follow-up finding (OD features contribute little either way, for a different reason).</p>
+<hr>
+</section>
+<section id="current-gap-no-inference-pipeline-exists" class="level2">
+<h2 class="anchored" data-anchor-id="current-gap-no-inference-pipeline-exists">7. Current Gap: No Inference Pipeline Exists</h2>
+<p>Nothing on HPC currently chains Stage 1 → Stage 2a → OD-on-top-K → Stage 2b → assembled output. This is the largest unbuilt piece of the project and the actual blocker on Phase 2 of the review loop. Needed:</p>
+<ul>
+<li>Stage 1 scoring over the full-universe <code>05_plant_features.parquet</code> / <code>10_parcel_features.parquet</code> (these two now build correctly for a given state scope — see §8).</li>
+<li>Stage 2a ranking of candidates for flagged plants.</li>
+<li>A decision on whether Stage 2b belongs in this round at all, given §3’s finding — current lean is Stage 1 → Stage 2a → top-K, skip OD-on-candidates and Stage 2b for the first pilot round, since building the (unbuilt, expensive) OD-on-arbitrary-top-K step to feed a model that isn’t clearly earning its premise yet is likely wasted effort until the review loop supplies better Stage 2b training data.</li>
+<li>Reported-parcel exclusion and candidate-competition resolution (§3) — real algorithmic requirements from the R era that have no equivalent yet in the new code.</li>
+<li>Assembly into whatever <code>app.R</code>’s rewrite ends up expecting (not yet designed).</li>
+</ul>
+<p><strong>Pilot states in progress:</strong> OH (full universe, in-training-heavy — good for finding schema drift against banked debugging), MS (thin training presence — domain-shift probe), DE (thin training presence, geographically tiny — cheap probe, also validated the <code>--full-universe</code> flag itself, which had never been exercised before this pilot).</p>
+<hr>
+</section>
+<section id="ohmsde-full-universe-pilot-status-and-fixes-applied" class="level2">
+<h2 class="anchored" data-anchor-id="ohmsde-full-universe-pilot-status-and-fixes-applied">8. OH/MS/DE Full-Universe Pilot — Status and Fixes Applied</h2>
+<p><code>01a</code>→<code>01b</code>→<code>02</code> full-universe extraction is complete and correct for OH/MS/DE as of 2026-08-25. Two real bugs were found and fixed in <code>02_feature_engineering.py</code> along the way; both are already applied to the live copy.</p>
+<ol type="1">
+<li><p><strong><code>fetch_parcel_attrs</code> dedup scare — false alarm, but worth the record.</strong> A 5.47x row inflation (26.65M parcel-feature rows against 4.87M candidate parcels from <code>01a</code>) was initially suspected to be duplicate <code>ll_uuid</code> rows in the raw parcel store. Directly checked: OH’s <code>PARCEL_BASE</code> store has zero duplicates (total rows == distinct <code>ll_uuid</code>, ratio 1.000). Root cause was elsewhere.</p></li>
+<li><p><strong>Real bug: the per-state parcel-features cache directory was never scoped to the current run.</strong> <code>10_parcel_features_by_state/</code> is a deliberate persistent cache (each state’s PART 2 output written once, reused across runs to bound memory) — correct design. But the union step at the end of PART 2 globbed every <code>*.parquet</code> file in that directory, not just the states the current run asked for. The nationwide training-scope run from 2026-08-21 had left 51 state files sitting there; the 3-state OH/MS/DE full-universe run unioned all of them in, producing a 26.65M-row table when the correct answer was 4.87M. Fixed: the union now builds its file list from <code>state_list</code> explicitly, warns if a requested state has no cached file, and notes when the cache holds more states than the current run used. Confirmed fixed: re-run produced exactly 4,873,248 rows, matching <code>01a</code>’s three-state total.</p></li>
+<li><p><strong>A related, still-open risk for future retrains:</strong> <code>14_stage1_training.parquet</code> and <code>15_stage2_training.parquet</code> share the same fixed output path regardless of scope, and are NOT resume/cache-protected the way the parcel-features cache is — every <code>02</code> run unconditionally overwrites them with whatever scope it was given. Running <code>02</code> for a 3-state full-universe pilot silently shrinks these two files down to that pilot’s labeled subset (e.g.&nbsp;8 corrections instead of the nationwide 316), which would silently corrupt a <code>03</code>/<code>04</code>/<code>06</code>/<code>07</code> retrain if run against them without first re-running <code>02</code> nationwide (no <code>--states</code>, no <code>--full-universe</code>) to restore them. <strong>Not yet fixed at the code level</strong> — current mitigation is procedural discipline (always restore nationwide <code>14</code>/<code>15</code> before retraining), not a structural fix. A durable fix would give the parcel-features table and the training tables separate, non-colliding output paths by scope, the same way the per-state cache already does.</p></li>
+</ol>
+<p><strong>Resume behavior, three scripts, three different guarantees:</strong> - <code>01a</code>: whole-state only. Existing output means the whole state is skipped — <code>--full-universe</code> on an already-training-scoped state needs <code>NORESUME=1</code> paired with it, or it silently produces nothing. - <code>01b</code>: real per-plant resume. Safe to re-run with wider scope; only new plants get processed. - <code>02</code>: no resume at all. Every state in <code>--states</code> is fully recomputed every run; the per-state cache files exist only to bound memory during the union, not to skip work.</p>
+<p><strong>Known, accepted tail issue:</strong> ~5–15% NAIP fetch failures per state, virtually all the same signature — a tile whose bbox straddles two adjacent NAIP quads, and the retry’s re-resolved item still doesn’t cover it. Real cross-quad mosaicking would close this fully; deliberately not built as low-value for the current scope. Not rate-limiting related (confirmed via <code>diagnose_fetch_failures.py</code>’s per-error-message breakdown) unless retry-storm messages appear in the failure text directly.</p>
+<p><strong>Multi-state array submissions can trigger sustained Planetary Computer rate-limiting</strong> when run concurrently (confirmed: OH+MS+DE at 32 workers each = up to 96 concurrent workers, one batch went from 3.4min to 19min mid-run). Retries absorbed it without data loss, but it cost real wall-clock. Recommend serializing rather than array-parallelizing future multi-state full-universe pulls, or using <code>%N</code> array throttling.</p>
+<hr>
+</section>
+<section id="hpc-environment-durable-facts" class="level2">
+<h2 class="anchored" data-anchor-id="hpc-environment-durable-facts">9. HPC Environment — Durable Facts</h2>
+<p>(Filtered from <code>HPC_NOTES.md</code>; folder-structure and R-script-naming content there is fully superseded by the tree in §2 and dropped here. Cluster-level facts and gotchas that apply regardless of language are kept.)</p>
+<ul>
+<li><strong>Cluster:</strong> atmos HPC, RHEL 8.10, SLURM. Partitions: <code>debug</code> (interactive/testing), <code>compute</code> (batch). Account: <code>grdvuln</code>. 128 nodes × 2 processors × 32 cores, 256GB RAM/node (4,096 cores total). Request up to ~180GB in practice to leave headroom.</li>
+<li><strong><code>_common.sh</code></strong> is the current shared preamble (module load, venv activate, sanity checks) sourced by every correction-pipeline <code>.slurm</code> wrapper — this replaces the old per-script SLURM template pattern from the R era.</li>
+<li><strong>DuckDB file locking:</strong> exclusive write locks, one writer at a time. Read-only connections still hold a lock that blocks a writer from opening. A stale <code>.wal</code> file alongside a <code>.duckdb</code> file means a previous connection didn’t close cleanly — safe to delete if nothing is actively writing. The current Python pipeline mostly reads parquet directly via DuckDB’s <code>read_parquet()</code> rather than maintaining a persistent <code>.duckdb</code> file, which sidesteps most of this — but it’s relevant if any script ever moves to a persistent DB file.</li>
+<li><strong>DuckDB spatial extension</strong> must be installed+loaded fresh each session (<code>INSTALL spatial; LOAD spatial;</code>), plus <code>SET enable_geoparquet_conversion = false;</code> — without the latter, reading parquet with geometry metadata fails with “Geoparquet metadata does not have a version.” This pattern is already in every correction-pipeline script that touches DuckDB.</li>
+<li><strong>H3 (res 9):</strong> ~0.1 km² per cell, ~174m edge, ~330m per ring step. k=18 → current standard, measures to ~5.4km radius empirically (see §3’s coverage note — the original “~10km” figure in comments looks like it was describing the diameter, not the radius).</li>
+<li><strong>XGBoost blocked on this cluster:</strong> Intel oneAPI compiler interprets <code>-O3</code> as invalid (<code>-03</code>), and no pre-compiled binary exists for RHEL 8.10. Deferred indefinitely; Random Forest is the working algorithm for all three stages.</li>
+<li><strong>Census GDB path capitalization:</strong> <code>/work/GRDVULN/data/Census/</code> (capital C).</li>
+<li><strong>OSM path:</strong> <code>/work/GRDVULN/data/osm/Wastewater_Plants.gpkg</code>, geometry column named <code>geom</code>, not the geopandas default <code>geometry</code> — must be specified explicitly wherever this file is read.</li>
+<li><strong>Regrid parcel store:</strong> <code>/work/GRDVULN/data/parcels/state=XX/{geoid or county}.parquet</code> (correction/’s <code>01a</code>/<code>01b</code> key by <code>state=XX/*.parquet</code> broadly; detection/’s local pipeline keys by <code>state=XX/{geoid}.parquet</code> specifically — same store, different read patterns per pipeline’s needs).</li>
+</ul>
+<hr>
+</section>
+<section id="open-questions-things-to-resolve-next" class="level2">
+<h2 class="anchored" data-anchor-id="open-questions-things-to-resolve-next">10. Open Questions / Things to Resolve Next</h2>
+<ul>
+<li>Should Stage 2b be in the first pilot inference round at all, given §3’s finding? Current lean: no — ship Stage 1 → Stage 2a → top-K first, revisit Stage 2b once the review loop can supply distribution-matched negatives.</li>
+<li><code>14_stage1_training.parquet</code>/<code>15_stage2_training.parquet</code> path-collision risk (§8.3) — needs a structural fix (scope-tagged output paths) before full-universe pilots and nationwide retrains become routine, interleaved operations rather than one-off events.</li>
+<li><code>app.R</code>’s replacement is undesigned. Nothing currently specifies what the new review UI needs from the inference pipeline’s output — this should probably be decided before, not after, the inference assembly step is built, so the output format is designed for its actual consumer.</li>
+<li>Reported-parcel exclusion and candidate-competition resolution (§3) have no home yet in the new pipeline — need to land somewhere between Stage 2a/2b scoring and whatever assembles final output.</li>
+</ul>
+</section>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

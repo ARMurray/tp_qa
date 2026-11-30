@@ -400,3 +400,25 @@
 2026-10-14T13:18:33  BROWSER drew plant=04002701005 rows=0 outlines=0/0 reported_outline=yes
 2026-10-14T13:18:33  plant 04002701005 AZ round=900 slice=viewer task=viewer candidates=0 with_outline=0 reported_parcel=yes reported_outline=yes
 2026-10-14T13:18:33  BROWSER drew plant=04002701005 rows=0 outlines=0/0 reported_outline=yes
+2026-11-30T15:39:09  plant 01000004002 AL round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-11-30T15:39:09  BROWSER drew plant=01000004002 rows=5 outlines=5/5 reported_outline=yes
+2026-11-30T15:40:02  plant 01000140002 AL round=7 slice=audit task=candidate_pick candidates=2 with_outline=2 reported_parcel=yes reported_outline=yes
+2026-11-30T15:40:02  BROWSER drew plant=01000140002 rows=2 outlines=2/2 reported_outline=yes
+2026-11-30T15:41:13  plant 04001316001 AZ round=7 slice=audit task=candidate_pick candidates=2 with_outline=2 reported_parcel=yes reported_outline=yes
+2026-11-30T15:41:13  BROWSER drew plant=04001316001 rows=2 outlines=2/2 reported_outline=yes
+2026-11-30T15:42:54  plant 04001713001 AZ round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-11-30T15:42:54  BROWSER drew plant=04001713001 rows=5 outlines=5/5 reported_outline=yes
+2026-11-30T15:43:45  plant 05000288001 AR round=7 slice=audit task=candidate_pick candidates=2 with_outline=2 reported_parcel=yes reported_outline=yes
+2026-11-30T15:43:45  BROWSER drew plant=05000288001 rows=2 outlines=2/2 reported_outline=yes
+2026-11-30T15:44:00  plant 05000356001 AR round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-11-30T15:44:00  BROWSER drew plant=05000356001 rows=5 outlines=5/5 reported_outline=yes
+2026-11-30T15:44:11  plant 05000777001 AR round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-11-30T15:44:11  BROWSER drew plant=05000777001 rows=5 outlines=5/5 reported_outline=yes
+2026-11-30T15:44:31  plant 06001055001 CA round=7 slice=audit task=candidate_pick candidates=1 with_outline=1 reported_parcel=yes reported_outline=yes
+2026-11-30T15:44:31  BROWSER drew plant=06001055001 rows=1 outlines=1/1 reported_outline=yes
+2026-11-30T15:44:38  plant 06008006006 CA round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-11-30T15:44:38  BROWSER drew plant=06008006006 rows=5 outlines=5/5 reported_outline=yes
+2026-11-30T16:06:06  plant 48008029002 TX round=900 slice=viewer task=viewer candidates=0 with_outline=0 reported_parcel=none reported_outline=no
+2026-11-30T16:06:06  BROWSER drew plant=48008029002 rows=0 outlines=0/0 reported_outline=no
+2026-11-30T16:12:45  plant 04001304001 AZ round=900 slice=viewer task=viewer candidates=0 with_outline=0 reported_parcel=none reported_outline=no
+2026-11-30T16:12:45  BROWSER drew plant=04001304001 rows=0 outlines=0/0 reported_outline=no
