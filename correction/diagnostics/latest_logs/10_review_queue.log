@@ -1,48 +1,56 @@
-# latest copy of /work/GRDVULN/tp_qa/correction/logs/10_review_queue_7572713.log
-# job 7572713 on r7n19, exit status 0, copied 2026-10-13 10:15:04
+# latest copy of /work/GRDVULN/tp_qa/correction/logs/10_review_queue_7657299.log
+# job 7657299 on r7n26, exit status 0, copied 2026-11-30 15:29:45
 #
 ==========================================
-Node:    r7n19
-Job ID:  7572713
+Node:    r7n26
+Job ID:  7657299
 CPUs:    4
-Started: Tue Oct 13 10:14:41 EDT 2026
+Started: Mon Nov 30 15:29:13 EST 2026
 ==========================================
 Loaded module: python/3.11
 Python:  Python 3.11.13  (/work/GRDVULN/tp_qa/correction/.venv/bin/python)
 ------------------------------------------
-Prior-round review files copied into /work/GRDVULN/tp_qa/correction/data/review_log_incoming: 6
-Running: python /work/GRDVULN/tp_qa/correction/scripts/10_build_review_queue.py --states AL,AR,AZ,CA,CO,CT,DE,FL,GA,IA,ID,IL,IN,KS,KY,LA,MA,MD,ME,MI,MN,MO,MS,MT,NC,ND,NE,NH,NJ,NM,NV,NY,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VA,VT,WA,WI,WV,WY --round 6 --audit-size 80
+Prior-round review files copied into /work/GRDVULN/tp_qa/correction/data/review_log_incoming: 8
+Running: python /work/GRDVULN/tp_qa/correction/scripts/10_build_review_queue.py --states AL,AR,AZ,CA,CO,CT,DE,FL,GA,IA,ID,IL,IN,KS,KY,LA,MA,MD,ME,MI,MN,MO,MS,MT,NC,ND,NE,NH,NJ,NM,NV,NY,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VA,VT,WA,WI,WV,WY --round 7 --audit-size 100
 === 10_build_review_queue.py ===
-States: AL,AR,AZ,CA,CO,CT,DE,FL,GA,IA,ID,IL,IN,KS,KY,LA,MA,MD,ME,MI,MN,MO,MS,MT,NC,ND,NE,NH,NJ,NM,NV,NY,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VA,VT,WA,WI,WV,WY  |  Round: 6  |  Model version tag: unversioned-2026-10-13
+States: AL,AR,AZ,CA,CO,CT,DE,FL,GA,IA,ID,IL,IN,KS,KY,LA,MA,MD,ME,MI,MN,MO,MS,MT,NC,ND,NE,NH,NJ,NM,NV,NY,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VA,VT,WA,WI,WV,WY  |  Round: 7  |  Model version tag: unversioned-2026-11-30
 Using re-ranked (OD-aware) inference output
 
-Loaded 15337 scored plants, 189045 candidate rows
-  Excluding 712 plant(s) already reviewed in a prior round (750 total prior reviews found across all uploaded review_log/holdout_truth files)
+Loaded 15337 scored plants, 127488 candidate rows
+  Excluding 872 plant(s) already reviewed in a prior round (910 total prior reviews found across all uploaded review_log/holdout_truth files)
 
 Loading plant display info (address/city/county, pop_served, discharge facts)...
-  Detection stats attached: 44426/44426 candidate(s) have an 01e result, 10315 fired
+  Multi-source: reported parcel reset to the CWNS point's parcel; 4,672 plant(s) had another site's parcel there (124 CWNS points on no parcel)
+  Stage 2 candidates on the CWNS point's parcel, dropped (shown as the reported parcel): 2,580 in 2,580 plant(s)
+  Detection stats attached: 4033/4033 candidate(s) have an 01e result, 2055 fired
+  Seed-site accepts as candidate_pick: 2,444 plant(s), 4,033 site candidate(s)
+  Detection stats attached: 29747/29747 candidate(s) have an 01e result, 7089 fired
 
-Review tasks: 14625 plants -- 8887 candidate_pick, 5738 confirm_reported
+Review tasks: 14465 plants -- 5951 candidate_pick (Stage 2), 2444 candidate_pick (Stage 1 seed site), 6070 confirm_reported
 
 Holdout slice: 0 unreviewed unlabeled-bin plant(s) in this pilot's scope (skipped -- round > 1)
 
-Audit slice: 2,153 plant(s) moved in cwns_corrected_locations.parquet (cutoff 0.95); 2,149 eligible (not reviewed before, not holdout, with candidates)
-  by population band (audit / eligible): >1k 51/1387, 100-1k 29/762
+Audit slice: 3,052 plant(s) moved in cwns_corrected_locations.parquet (cutoff 0.95); 3,032 eligible (not reviewed before, not holdout, with candidates)
+  stage1_site  moved  2,297  eligible  2,287  drawn   50 (target 50)  weight 45.7
+  stage2       moved    755  eligible    745  drawn   50 (target 50)  weight 14.9
+  by population band (audit / eligible): >1k 54/2085, 100-1k 46/947
 
 Batch composition (target size 150):
   holdout   : 0
-  audit     : 80
-  uncertain : 49 (of 3581 eligible, target 49)
-  random    : 21 (target 21)
+  audit     : 100
+  uncertain : 35 (of 2381 eligible, target 35)
+  random    : 15 (target 15)
 
-  Queued candidates with detection stats: 700/700
-    from od_features_candidates           700
+  Queued candidates with detection stats: 547/547
+    from od_features_candidates_multi     455
+    from od_features_seed_sites           92
     written BEFORE the deployed best.pt: 0
     marked 'nothing fired' by 05b but a detection is attached: 0
+Written: /work/GRDVULN/tp_qa/correction/data/review_queue_multi/review_queue_round7_audit.csv (audit strata and weights)
 
 === Summary ===
   Plants queued : 150
-  Queue rows    : 710 (700 candidate_pick, 10 confirm_reported)
+  Queue rows    : 552 (547 candidate_pick, 5 confirm_reported)
 
-Written: /work/GRDVULN/tp_qa/correction/data/review_queue/review_queue_round6.parquet
-Finished: Tue Oct 13 10:15:03 EDT 2026
+Written: /work/GRDVULN/tp_qa/correction/data/review_queue_multi/review_queue_round7.parquet
+Finished: Mon Nov 30 15:29:45 EST 2026
