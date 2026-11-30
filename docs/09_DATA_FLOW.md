@@ -88,6 +88,19 @@ Sources: `cwns_point` (CWNS coordinates), `cwns_addr` (CWNS address geocode),
 every source and merges the areas, which overlap for most plants, so "which
 one found it" usually has several answers. The nearest source has one.
 
+## Copies for other people: ArcGIS Online
+
+`review_app/sync/publish_agol.py` publishes two hosted feature layers, each from a
+zipped file geodatabase: **master** (the master's newest layer: CWNS
+coordinates plus verdicts) and **corrected** (13's output: every plant's best
+location, status and source). The first run creates them, private; later runs
+overwrite the same layers, so their ids, URLs and sharing stay put. Item ids
+are kept in `review_app/data/agol_items.json` (committed).
+`close_round --publish-agol` runs it after the master update.
+
+They are copies to read. Edits made in ArcGIS Online never come back to the
+master; corrections go through the viewer or the review app.
+
 ## When the database is deployed
 
 - The review app is shelved until the next model cycle.

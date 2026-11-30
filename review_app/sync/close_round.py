@@ -230,6 +230,9 @@ def main():
     ap.add_argument("--skip-tiles", action="store_true",
                     help="don't fetch NAIP tiles. The slow step -- skip it "
                          "when re-running to fix something downstream.")
+    ap.add_argument("--publish-agol", action="store_true",
+                    help="afterwards, update the ArcGIS Online copies (sync/publish_agol.py; "
+                         "a dataset whose source has not changed is skipped)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print every command without running any of them")
     args = ap.parse_args()
@@ -319,6 +322,19 @@ def main():
         results.append(("extract_review_tiles", ok, "detection/data/tiles/"))
     else:
         results.append(("extract_review_tiles", None, "skipped (--skip-tiles)"))
+
+    # ---- 5 (optional). ArcGIS Online copies ----------------------------
+    # Gated on the master update: publishing an un-updated master would put
+    # last round's verdicts online under today's date.
+    if args.publish_agol:
+        if not ok_master:
+            print("\n  SKIPPING publish_agol -- the master update failed.")
+            results.append(("publish_agol", False, "skipped: master update failed"))
+        else:
+            argv = ["-m", "sync.publish_agol"] + (["--build-only"] if args.dry_run else [])
+            ok = run("5    publish_agol -- ArcGIS Online copies of the master and 13's output",
+                     argv, APP_ROOT, args.dry_run)
+            results.append(("publish_agol", ok, "data/agol_items.json"))
 
     # ---- summary + what to do next -------------------------------------
     print(f"\n{'=' * 72}\n=== round {args.round} summary ===\n{'=' * 72}")
