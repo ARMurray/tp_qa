@@ -35,11 +35,15 @@ These are COPIES for others to read. Do not edit them in ArcGIS Online: edits th
 master (docs/09_DATA_FLOW.md). Corrections go through the viewer or the review app, then close_round.
 
 SIGN-IN (organisation single sign-on, e.g. PIV card + PIN; no password is ever stored):
-  --pro              borrow ArcGIS Pro's current sign-in. Needs arcpy, i.e. Pro's Python
-                     (C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe). That Python
-                     usually lacks geopandas, so build in the review app's Python first:
+  --pro              borrow ArcGIS Pro's current sign-in. Needs arcpy, i.e. Pro's Python:
+                     <Pro>\bin\Python\envs\arcgispro-py3\python.exe, where <Pro> is
+                     %LOCALAPPDATA%\Programs\ArcGIS\Pro for a per-user install (the owner's work computer)
+                     or C:\Program Files\ArcGIS\Pro for an all-users one; a cloned environment lives in
+                     %LOCALAPPDATA%\ESRI\conda\envs. Pro -> Settings -> Package Manager shows the active one.
+                     That Python usually lacks geopandas, so build in the review app's Python first
+                     (PowerShell, from review_app/):
                          python -m sync.publish_agol --build-only
-                         <Pro's python> -m sync.publish_agol --upload-only --pro
+                         & "$env:LOCALAPPDATA\Programs\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m sync.publish_agol --upload-only --pro
   --client-id ID     browser sign-in through the organisation's SSO page, then paste the code it shows.
                      ID is the Client ID of an OAuth application item in ArcGIS Online (Content -> New item
                      -> Developer credentials -> OAuth 2.0 credentials, redirect URL

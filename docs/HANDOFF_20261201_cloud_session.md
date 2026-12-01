@@ -103,10 +103,11 @@ has caused problems).
 - **Sign-in is PIV SSO, no password**: `--pro` (Pro's current sign-in; must
   run in Pro's Python) or `--client-id` (OAuth browser sign-in; needs an
   OAuth app item). Pro's Python lacks geopandas, so build and upload are split.
-  What worked for the owner (from `review_app/`, PowerShell):
+  From `review_app/`, PowerShell (the work computer has a per-user Pro install,
+  so there is no propy.bat under Program Files; corrected 2026-12-01):
   ```
   python -m sync.publish_agol --build-only
-  & "C:\Program Files\ArcGIS\Pro\bin\Python\Scripts\propy.bat" -m sync.publish_agol --upload-only --pro
+  & "$env:LOCALAPPDATA\Programs\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m sync.publish_agol --upload-only --pro
   ```
 - `close_round --publish-agol` builds the zips and prints the upload command
   (the sign-in is interactive).
