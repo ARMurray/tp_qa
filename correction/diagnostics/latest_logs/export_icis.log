@@ -1,0 +1,49 @@
+# latest copy of /work/GRDVULN/tp_qa/correction/logs/export_icis_7657383.log
+# job 7657383 on r7n14, exit status 0, copied 2026-12-01 10:41:52
+#
+==========================================
+Node:    r7n14
+Job ID:  7657383
+CPUs:    2
+Started: Tue Dec  1 10:41:41 EST 2026
+==========================================
+Loaded module: python/3.11
+Python:  Python 3.11.13  (/work/GRDVULN/tp_qa/correction/.venv/bin/python)
+------------------------------------------
+seeds /work/GRDVULN/tp_qa/correction/data/candidates/plant_seeds.csv
+stage1 sites 32,615
+13 output built 2026-11-06
+
+16,229 ICIS locations, 12,640 permits, 12,764 plants
+by type: facility coordinate (FRS) 12,837, permit feature: influent structure 3,109, permit feature: internal outfall 283
+scored: 15,444 (95.2%)
+  no score:    400  plant outside the model's scope (population 100 or less, or unknown)
+  no score:    146  no land parcel within 100 m of the point
+  no score:    140  plant not scored
+  no score:     99  plant outside the model's scope (no aerial imagery for the state)
+score quantiles: {0.1: 0.009, 0.25: 0.105, 0.5: 0.802, 0.75: 0.977, 0.9: 0.998}
+correction_made: N 8,677, (no confirmed location) 4,251, Y 3,301
+confirmed_by: model 8,771, (none) 4,251, reviewer 3,207
+distance to the confirmed location: median 108 m, 90th pct 1060 m
+
+confirmed by reviewer: share of ICIS points within 250 m, by score band (reviewer plants are in the model's training data, so their scores are optimistic)
+                 n  within
+stage1_score              
+[0.0, 0.25)    673   0.316
+[0.25, 0.5)     87   0.460
+[0.5, 0.75)    103   0.612
+[0.75, 0.9)    207   0.841
+[0.9, 1.0)    2034   0.914
+
+confirmed by model: share of ICIS points within 250 m, by score band
+                 n  within
+stage1_score              
+[0.0, 0.25)   2142   0.360
+[0.25, 0.5)    266   0.579
+[0.5, 0.75)    583   0.588
+[0.75, 0.9)   1489   0.826
+[0.9, 1.0)    4238   0.891
+
+Written: /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_20261201.csv
+         /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_columns.csv
+Finished: Tue Dec  1 10:41:52 EST 2026  (exit 0)

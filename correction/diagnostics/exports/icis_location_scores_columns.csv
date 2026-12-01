@@ -1,0 +1,15 @@
+column,meaning
+npdes_permit,NPDES permit ID
+location_type,"Which ICIS coordinate: facility coordinate (FRS), or a permit feature (influent structure / internal outfall). A permit can have several"
+icis_lat,Latitude ICIS stores (WGS84)
+icis_lon,Longitude ICIS stores (WGS84)
+stage1_score,Model probability (0-1) that the treatment plant is on the parcel this point falls in (neighbouring parcels with the same owner count as one). Blank: see no_score_reason
+no_score_reason,Why stage1_score is blank
+correction_made,Y = the plant's confirmed location is more than 250 m from this point (corrected_lat/lon). N = within 250 m. Blank = no confirmed location yet
+corrected_lat,"The plant's confirmed location (latitude), where there is one"
+corrected_lon,"The plant's confirmed location (longitude), where there is one"
+distance_m,"Distance from the ICIS point to the confirmed location, in metres"
+confirmed_by,reviewer = a person checked it; model = the model's decision at high confidence
+cwns_id,CWNS ID of the treatment plant the permit is linked to
+facility_name,CWNS facility name
+state,State
