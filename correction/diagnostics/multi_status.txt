@@ -3,9 +3,9 @@ multi_status.txt -- written by multi_status.py; see its docstring
 ==============================================================================
 ENVIRONMENT
 ==============================================================================
-generated   : 2026-12-01 10:41:53
+generated   : 2026-12-01 10:58:34
 seed mode   : multi   suffix '_multi'
-git commit  : 831477e  (Tue Dec 1 15:28:11 2026 +0000 docs: handoff from the 2026-11-30 cloud session)
+git commit  : 57a8985  (Tue Dec 1 10:53:29 2026 -0500 export_icis_scores: one row per NPDES permit, no CWNS columns)
 seeds file  : /work/GRDVULN/tp_qa/correction/data/candidates/plant_seeds.csv  8.4 MB
 training gpkg: 27.9 d ago   /work/GRDVULN/tp_qa/correction/data/training/training_locations.gpkg
 holdout manifest: 98.1 d ago   /work/GRDVULN/tp_qa/correction/data/holdout/holdout_manifest.parquet
@@ -74,8 +74,8 @@ Stage 2: 9,971,866 candidate rows, 818 plants, 802 positives
   stage1_accept_threshold.joblib            26.0 d ago  = 0.814
   stage1_optimal_threshold.joblib           26.0 d ago  = 0.554
   stage1_rf_model.joblib                    26.0 d ago  
-  stage2_optimal_threshold.joblib           25.9 d ago  = 0.329
-  stage2_rf_model.joblib                    25.9 d ago  
+  stage2_optimal_threshold.joblib           26.0 d ago  = 0.329
+  stage2_rf_model.joblib                    26.0 d ago  
 stage1 top features: is_best_site 0.008, has_cwns_point 0.004, od_has_detection 0.003, is_municipal 0.003, lbcs_ownership 0.003, site_name_pool_gap 0.003, site_rank 0.002, ll_bldg_count 0.002, od_n_detections_raw 0.002, od_n_objects 0.001, site_name_pool_rank 0.001, d_to_cwns_point_m 0.001
 stage2 top features: log_gisacre 0.005, ll_gisacre 0.005, ll_bldg_count 0.003, lbcs_ownership 0.003, is_municipal 0.002, total_pixels 0.001, name_pool_is_max 0.001, name_pool_rank 0.001, name_match_score 0.001, osm_ww 0.001, dominant_count 0.001, d_seed_nearest_indep 0.001
 Stage 1 plant-level accept table (held-out plants):
@@ -116,9 +116,9 @@ JOB LOGS
 ==============================================================================
 314 log(s); newest first (name, age, exit status):
   export_icis.log                      0.0 h ago   exit 0
-  10_review_queue.log                 19.2 h ago   exit 0
+  10_review_queue.log                 19.5 h ago   exit 0
   12_holdout.log                      21.7 d ago   exit 0
-  13_output.log                       24.6 d ago   exit 0
+  13_output.log                       24.7 d ago   exit 0
   05b_rerank.log                      24.7 d ago   exit 0
   01e_arr_46.log                      24.7 d ago   exit 0
   01e_arr_45.log                      24.7 d ago   exit 0
