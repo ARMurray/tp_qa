@@ -1,26 +1,35 @@
 r"""
 publish_agol.py
 ===============
-Publishes two read-only copies to ArcGIS Online as hosted feature layers, each from a zipped file
-geodatabase:
+Publishes three read-only copies to ArcGIS Online, each from a zipped file geodatabase:
 
-  master      the newest CWNS_Locations layer of the master (Updates.gpkg): every plant's CWNS
-              coordinates plus the human verdicts (Verified, Corrected_X/Y, Verified_By, Location_*)
-  corrected   13's output (correction/diagnostics/output_multi/cwns_corrected_locations.parquet):
-              every plant's best location, its status and where it came from
+  master       hosted feature layer: the newest CWNS_Locations layer of the master (Updates.gpkg): every
+               facility's CWNS coordinates plus the human verdicts (Verified, Corrected_X/Y, Verified_By,
+               Location_*)
+  corrected    hosted feature layer: 13's output (correction/diagnostics/output_multi/
+               cwns_corrected_locations.parquet): every plant's best location, its status and where it came from
+  icis_scores  hosted table: the newest ICIS-NPDES location export (correction/diagnostics/exports/
+               icis_location_scores_<date>.csv, from export_icis_scores.py): one row per NPDES permit
 
     python -m sync.publish_agol --pro                    # build + upload, signed in through ArcGIS Pro
     python -m sync.publish_agol --client-id <ID>         # build + upload, browser sign-in (PIV works)
-    python -m sync.publish_agol --build-only             # write the two zips, upload nothing
+    python -m sync.publish_agol --build-only             # write the zips, upload nothing
     python -m sync.publish_agol --upload-only --pro      # upload zips an earlier --build-only wrote
-    python -m sync.publish_agol --only master ...        # one of the two
+    python -m sync.publish_agol --only icis_scores ...   # one of the three
+    python -m sync.publish_agol --metadata-only --pro    # re-apply the metadata, data untouched
 
-FIRST RUN publishes both as new, PRIVATE items and records their ids in data/agol_items.json (commit
-it, so every computer updates the same layers). Share them in ArcGIS Online. LATER RUNS overwrite the
-same layers in place: the item ids, URLs and sharing stay the same, so maps and people using them pick up
-the new data. ArcGIS Online requires the overwrite file to have the original's name, so the zip names
-are fixed. A dataset whose source file has not changed since it was last published is skipped
-(--force publishes anyway).
+METADATA (agol_metadata.py, after the Guidance for EPA GeoPlatform Metadata v1.0) is applied on every publish:
+title, summary, description, terms of use, tags, acknowledgement, categories, field display names and
+descriptions, and the metadata record (metadata contact, topic category). Overwriting a layer resets its
+field definitions, which is why they are re-applied each time. One step stays manual, once per item, as the
+guidance describes: open the layer's "Edit metadata", then ... -> Synchronize, and ... -> Overwrite from the
+item, so the layer's own record matches the item. Thumbnails: "Create thumbnail from map" in ArcGIS Online.
+
+FIRST RUN publishes each as a new, PRIVATE item and records its ids in data/agol_items.json (commit it, so
+every computer updates the same items). Share them in ArcGIS Online. LATER RUNS overwrite the same items in
+place: the item ids, URLs and sharing stay the same, so maps and people using them pick up the new data.
+ArcGIS Online requires the overwrite file to have the original's name, so the zip names are fixed. A
+dataset whose source file has not changed since it was last published is skipped (--force publishes anyway).
 
 These are COPIES for others to read. Do not edit them in ArcGIS Online: edits there never come back to the
 master (docs/09_DATA_FLOW.md). Corrections go through the viewer or the review app, then close_round.
@@ -41,7 +50,6 @@ Needs: the arcgis package in whichever Python uploads (Pro's Python already has 
 pip install arcgis). Building needs geopandas + pyogrio (the review app's Python has them).
 """
 import argparse
-import getpass
 import hashlib
 import json
 import shutil
@@ -54,27 +62,15 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config as C
+from sync import agol_metadata as M
 
 REPO = Path(__file__).resolve().parents[2]
 STAGE_DIR = C.DATA_DIR / "agol"                # the zips; regenerated, not committed
 ITEMS_JSON = C.DATA_DIR / "agol_items.json"    # item ids; committed
 CORRECTED_PARQUET = REPO / "correction" / "diagnostics" / "output_multi" / "cwns_corrected_locations.parquet"
+EXPORTS_DIR = REPO / "correction" / "diagnostics" / "exports"
 
-DATASETS = {
-    "master": {
-        "name": "tpqa_cwns_master",
-        "title": "CWNS treatment plant locations -- master (verified)",
-        "snippet": "CWNS treatment plant coordinates with human-verified corrections. Read-only copy of the "
-                   "project master; updated when review rounds are published.",
-    },
-    "corrected": {
-        "name": "tpqa_cwns_corrected",
-        "title": "CWNS treatment plant locations -- corrected (model + review)",
-        "snippet": "Best available location for every CWNS treatment plant: human-verified where reviewed, "
-                   "otherwise the model's decision, with a status and source for each. Read-only copy.",
-    },
-}
-TAGS = ["CWNS", "wastewater", "treatment plants", "locations", "tp_qa"]
+DATASETS = M.ITEMS
 
 
 # ---------------------------------------------------------------------------
@@ -82,13 +78,17 @@ TAGS = ["CWNS", "wastewater", "treatment plants", "locations", "tp_qa"]
 # ---------------------------------------------------------------------------
 def gdb_safe(df: pd.DataFrame) -> pd.DataFrame:
     """Types a file geodatabase holds as they are: 64-bit integers become 32-bit (otherwise GDAL writes
-    them as doubles for older ArcGIS), booleans become Y/N text, everything else object -> string."""
+    them as doubles for older ArcGIS), booleans (also object columns holding only booleans) become Y/N text,
+    everything else object -> string."""
     out = df.copy()
+    geom = out.geometry.name if hasattr(out, "geometry") and "geometry" in out else None
     for c in out.columns:
-        if c == out.geometry.name:
+        if c == geom:
             continue
         s = out[c]
-        if pd.api.types.is_bool_dtype(s) or str(s.dtype) == "boolean":
+        nonnull = s.dropna()
+        if (pd.api.types.is_bool_dtype(s) or str(s.dtype) == "boolean"
+                or (s.dtype == object and len(nonnull) and nonnull.map(lambda v: isinstance(v, bool)).all())):
             out[c] = s.map({True: "Y", False: "N"}).astype("object")
         elif pd.api.types.is_integer_dtype(s):
             if s.isna().any() or s.abs().max() >= 2**31:
@@ -119,7 +119,25 @@ def load_corrected():
     return g, f"13 output built {built}", CORRECTED_PARQUET
 
 
-LOADERS = {"master": load_master, "corrected": load_corrected}
+def latest_icis_export() -> Path:
+    files = sorted(EXPORTS_DIR.glob("icis_location_scores_2*.csv"))
+    if not files:
+        raise FileNotFoundError(f"no icis_location_scores_<date>.csv in {EXPORTS_DIR} -- git pull "
+                                f"(export_icis_scores.slurm pushes it from the HPC)")
+    return files[-1]
+
+
+def load_icis_scores():
+    p = latest_icis_export()
+    df = pd.read_csv(p, dtype={"npdes_permit": str, "facility_name": str, "city": str, "state": str,
+                               "no_score_reason": str, "correction_made": str, "confirmed_by": str})
+    if not df["npdes_permit"].is_unique:
+        raise SystemExit(f"{p.name}: more than one row per permit -- rerun export_icis_scores.py")
+    df["n_features_over_250m"] = df["n_features_over_250m"].astype("Int64")
+    return df, f"{p.name} (ICIS-NPDES export)", p
+
+
+LOADERS = {"master": load_master, "corrected": load_corrected, "icis_scores": load_icis_scores}
 
 
 def build_zip(key: str) -> tuple[Path, str, str]:
@@ -131,7 +149,15 @@ def build_zip(key: str) -> tuple[Path, str, str]:
     gdb = STAGE_DIR / f"{name}.gdb"
     if gdb.exists():
         shutil.rmtree(gdb)
-    gdb_safe(g).to_file(gdb, layer=name, driver="OpenFileGDB")
+    safe = gdb_safe(g)
+    if DATASETS[key]["kind"] == "table":
+        import pyogrio
+        pyogrio.write_dataframe(pd.DataFrame(safe), gdb, layer=name, driver="OpenFileGDB")
+    else:
+        safe.to_file(gdb, layer=name, driver="OpenFileGDB")
+    _, missing = M.field_definitions(key, [c for c in safe.columns if c != "geometry"])
+    if missing:
+        print(f"  {key}: WARNING -- no field metadata in agol_metadata.py for: {', '.join(missing)}")
     zp = STAGE_DIR / f"{name}.gdb.zip"
     with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(gdb.rglob("*")):
@@ -142,7 +168,8 @@ def build_zip(key: str) -> tuple[Path, str, str]:
     with open(src, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
-    print(f"  {key}: {len(g):,} features from {desc} -> {zp.name} ({zp.stat().st_size / 1e6:.1f} MB)")
+    what = "rows" if DATASETS[key]["kind"] == "table" else "features"
+    print(f"  {key}: {len(g):,} {what} from {desc} -> {zp.name} ({zp.stat().st_size / 1e6:.1f} MB)")
     return zp, desc, h.hexdigest()
 
 
@@ -173,23 +200,60 @@ def save_items(items: dict) -> None:
     ITEMS_JSON.write_text(json.dumps(items, indent=2) + "\n")
 
 
-def description(key: str, source_desc: str) -> str:
-    return (f"{DATASETS[key]['snippet']}<br><br>Source: {source_desc}. Published "
-            f"{datetime.now():%Y-%m-%d %H:%M} by tp_qa review_app/sync/publish_agol.py. "
-            f"Do not edit here: changes made in ArcGIS Online are not carried back to the master.")
-
-
 def add_item(gis, key: str, zp: Path, source_desc: str):
     """Upload the zipped file geodatabase as a new item (arcgis 2.3+ folder API, older content.add)."""
-    props = dict(title=DATASETS[key]["title"], tags=TAGS, snippet=DATASETS[key]["snippet"],
-                 description=description(key, source_desc))
+    props = M.item_properties(key, source_desc)
+    props["tags"] = DATASETS[key]["tags"]
     try:
         from arcgis.gis import ItemProperties, ItemTypeEnum
         folder = gis.content.folders.get()          # the user's root folder
-        job = folder.add(ItemProperties(item_type=ItemTypeEnum.FILE_GEODATABASE, **props), file=str(zp))
+        ip = ItemProperties(item_type=ItemTypeEnum.FILE_GEODATABASE, title=props["title"], tags=props["tags"],
+                            snippet=props["snippet"], description=props["description"])
+        job = folder.add(ip, file=str(zp))
         return job.result()
     except ImportError:
         return gis.content.add({"type": "File Geodatabase", **props}, data=str(zp))
+
+
+def apply_metadata(gis, key: str, layer_item, data_item_id: str | None, source_desc: str) -> list[str]:
+    """Item properties, categories, field display names / descriptions and the metadata record (module
+    docstring). Each part is tried on its own; returns what failed, so one refusal does not stop the rest."""
+    from arcgis.features import FeatureLayerCollection
+    failed = []
+    props = M.item_properties(key, source_desc)
+    for it in [layer_item] + ([gis.content.get(data_item_id)] if data_item_id else []):
+        if it is None:
+            continue
+        try:
+            it.update(item_properties=props)
+        except Exception as e:  # noqa: BLE001 -- report and carry on
+            failed.append(f"item properties on {it.id}: {e}")
+    try:
+        gis.content.categories.assign_to_items(items=[{layer_item.id: {"categories": DATASETS[key]["categories"]}}])
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"categories {DATASETS[key]['categories']}: {e}")
+    try:
+        flc = FeatureLayerCollection.fromitem(layer_item)
+        for lyr in list(flc.layers) + list(flc.tables):
+            defs, missing = M.field_definitions(key, [f["name"] for f in lyr.properties.fields])
+            res = lyr.manager.update_definition({"fields": defs})
+            if isinstance(res, dict) and not res.get("success", True):
+                failed.append(f"field definitions: {res}")
+            if missing:
+                print(f"  {key}: fields without metadata: {', '.join(missing)}")
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"field definitions: {e}")
+    xml = STAGE_DIR / f"{DATASETS[key]['name']}_metadata.xml"
+    try:
+        STAGE_DIR.mkdir(parents=True, exist_ok=True)
+        xml.write_text(M.iso_metadata_xml(key, source_desc), encoding="utf-8")
+        layer_item.update(metadata=str(xml))
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"metadata record ({xml.name}; the organisation may not have metadata enabled): {e}")
+    print(f"  {key}: metadata applied" + (f", {len(failed)} part(s) failed" if failed else ""))
+    for f in failed:
+        print(f"    FAILED {f}")
+    return failed
 
 
 def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
@@ -205,22 +269,35 @@ def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
         res = FeatureLayerCollection.fromitem(layer_item).manager.overwrite(str(zp))
         if isinstance(res, dict) and not res.get("success", True):
             raise SystemExit(f"{key}: overwrite failed: {res}")
-        layer_item.update(item_properties={"description": description(key, source_desc)})
+        apply_metadata(gis, key, layer_item, rec.get("data_item_id"), source_desc)
         return {**rec, "layer_url": layer_item.url}
     print(f"  {key}: first publish -- uploading {zp.name} ...")
     data_item = add_item(gis, key, zp, source_desc)
     layer_item = data_item.publish()
     print(f"  {key}: published {layer_item.title}\n        {layer_item.homepage}")
+    apply_metadata(gis, key, layer_item, data_item.id, source_desc)
     return {"data_item_id": data_item.id, "layer_item_id": layer_item.id, "layer_url": layer_item.url}
 
 
+def metadata_only(gis, keys: list[str], items: dict) -> None:
+    for k in keys:
+        rec = items.get(k, {})
+        layer_item = gis.content.get(rec["layer_item_id"]) if rec.get("layer_item_id") else None
+        if layer_item is None:
+            print(f"  {k}: not published yet (no layer item in data/agol_items.json) -- skipped")
+            continue
+        apply_metadata(gis, k, layer_item, rec.get("data_item_id"), rec.get("source", "see the item's history"))
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Publish the master and 13's output to ArcGIS Online.")
+    ap = argparse.ArgumentParser(description="Publish the master, 13's output and the ICIS export to ArcGIS Online.")
     ap.add_argument("--only", choices=sorted(DATASETS), help="publish one dataset")
     ap.add_argument("--build-only", action="store_true", help="write the zips, upload nothing")
     ap.add_argument("--force", action="store_true", help="publish even when the source is unchanged")
     ap.add_argument("--upload-only", action="store_true",
                     help="upload the zips an earlier --build-only wrote (for Pro's Python, which lacks geopandas)")
+    ap.add_argument("--metadata-only", action="store_true",
+                    help="re-apply the metadata to the published items; data untouched")
     ap.add_argument("--pro", action="store_true", help="sign in through ArcGIS Pro (needs Pro's Python)")
     ap.add_argument("--client-id", default=None, help="OAuth app Client ID for the browser sign-in")
     ap.add_argument("--portal", default=None, help="organisation URL for --client-id (default https://www.arcgis.com)")
@@ -228,14 +305,22 @@ def main():
 
     if args.build_only and args.upload_only:
         raise SystemExit("--build-only and --upload-only together do nothing")
+    if args.metadata_only and (args.build_only or args.upload_only):
+        raise SystemExit("--metadata-only uploads no data; leave out --build-only / --upload-only")
     keys = [args.only] if args.only else list(DATASETS)
     items = load_items()
     if not (args.build_only or args.pro or args.client_id or items.get("_signin", {}).get("client_id")):
         raise SystemExit("Sign in with --pro (ArcGIS Pro's sign-in) or --client-id <ID> (browser sign-in; "
                          "see this script's docstring), or pass --build-only.")
+    print("=== publish_agol.py ===")
+    if args.metadata_only:
+        gis = sign_in(args, items)
+        print(f"Signed in to {gis.properties.get('name', gis.url)} as {gis.users.me.username}")
+        metadata_only(gis, keys, items)
+        save_items(items)
+        return
     manifest = STAGE_DIR / "built.json"           # what --build-only wrote, for --upload-only
     built_info = json.loads(manifest.read_text()) if manifest.exists() else {}
-    print("=== publish_agol.py ===")
     built = {}
     for k in keys:
         if args.upload_only:
@@ -252,7 +337,8 @@ def main():
             STAGE_DIR.mkdir(parents=True, exist_ok=True)
             manifest.write_text(json.dumps(built_info, indent=2))
         if not args.force and not args.build_only and items.get(k, {}).get("source_sha1") == h:
-            print(f"  {k}: source unchanged since the last publish -- skipped (--force to publish anyway)")
+            print(f"  {k}: source unchanged since the last publish -- skipped (--force to publish anyway; "
+                  f"--metadata-only to refresh its metadata)")
             continue
         built[k] = (zp, desc, h)
     if args.build_only:
@@ -268,9 +354,10 @@ def main():
         rec = publish_one(gis, k, zp, desc, items)
         items[k] = {**rec, "source": desc, "source_sha1": h,
                     "published_at": datetime.now().isoformat(timespec="seconds")}
-        save_items(items)          # after each, so a failure on the second keeps the first's ids
-    print(f"\nItem ids recorded in {ITEMS_JSON} -- commit it so every computer updates the same layers.")
+        save_items(items)          # after each, so a failure on the next keeps this one's ids
+    print(f"\nItem ids recorded in {ITEMS_JSON} -- commit it so every computer updates the same items.")
     print("New items are PRIVATE: share them from ArcGIS Online (Content -> the item -> Share).")
+    print("Once per new item: Edit metadata on its layer -> ... -> Synchronize, then ... -> Overwrite from the item.")
 
 
 if __name__ == "__main__":

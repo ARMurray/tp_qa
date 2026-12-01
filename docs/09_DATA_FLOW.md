@@ -90,13 +90,24 @@ one found it" usually has several answers. The nearest source has one.
 
 ## Copies for other people: ArcGIS Online
 
-`review_app/sync/publish_agol.py` publishes two hosted feature layers, each from a
-zipped file geodatabase: **master** (the master's newest layer: CWNS
-coordinates plus verdicts) and **corrected** (13's output: every plant's best
-location, status and source). The first run creates them, private; later runs
-overwrite the same layers, so their ids, URLs and sharing stay put. Item ids
+`review_app/sync/publish_agol.py` publishes three items, each from a zipped
+file geodatabase: **master** (hosted feature layer: the master's newest layer,
+CWNS coordinates plus verdicts), **corrected** (hosted feature layer: 13's
+output, every plant's best location, status and source) and **icis_scores**
+(hosted table: the newest `export_icis_scores.py` export, one row per NPDES
+permit, for the ECHO team). The first run creates them, private; later runs
+overwrite the same items, so their ids, URLs and sharing stay put. Item ids
 are kept in `review_app/data/agol_items.json` (committed).
 `close_round --publish-agol` runs it after the master update.
+
+Metadata follows the Guidance for EPA GeoPlatform Metadata v1.0 and lives in
+`review_app/sync/agol_metadata.py`: title, summary, description (refresh,
+review, point of contact), terms of use (internal use), tags (no SEGS tag),
+acknowledgement, categories, every field's display name and description, and
+the metadata record. It is re-applied on every publish, because an overwrite
+resets field definitions; `--metadata-only` re-applies it without new data.
+Two steps stay manual, once per item: on the layer's "Edit metadata",
+Synchronize, then Overwrite from the item; and "Create thumbnail from map".
 
 They are copies to read. Edits made in ArcGIS Online never come back to the
 master; corrections go through the viewer or the review app.
