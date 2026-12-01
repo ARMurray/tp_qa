@@ -14,8 +14,8 @@
 #
 #   sbatch export_icis_scores.slurm
 #
-# Writes correction/diagnostics/exports/icis_location_scores_<date>.csv and its
-# data dictionary. Then: git add correction/diagnostics/exports && git commit && git push
+# Writes correction/diagnostics/exports/icis_location_scores_<date>.csv (one row per NPDES permit) and its
+# data dictionary. The job pushes them with its log when it ends.
 
 source /work/GRDVULN/tp_qa/correction/scripts/_common.sh
 

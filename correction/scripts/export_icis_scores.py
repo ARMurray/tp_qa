@@ -1,10 +1,11 @@
 """
 export_icis_scores.py
 =====================
-For the ECHO team's QA dashboard: every coordinate ICIS-NPDES stores for a permit linked to a CWNS
-treatment plant (the FRS facility coordinate, and the influent / internal-outfall permit features),
-with its Stage 1 score and, where the plant's location is confirmed, the corrected coordinate and the
-distance to it. One row per ICIS coordinate. Our own geocode of the ICIS address is left out.
+For the ECHO team's QA of ICIS-NPDES locations: one row per NPDES permit linked to a CWNS treatment plant,
+with the facility coordinate ICIS stores for it, its Stage 1 score and, where the plant's location is
+confirmed, the corrected coordinate and the distance to it. The permit's influent-structure and internal-
+outfall points are summarised in two count columns. Our own geocode of the ICIS address is left out. CWNS
+appears only behind the scenes: ECHO gets ICIS's facility name, city and state, and no CWNS ID.
 
 STAGE 1 SCORE. 01f puts each point on the parcel it falls in (or the nearest within SEED_SNAP_M = 100 m)
 and groups a plant's same-owner neighbouring parcels into sites; Stage 1 (05) gives every site the
@@ -15,6 +16,11 @@ CORRECTED COORDINATE. The plant's location in 13's output, only where it is conf
 reviewer, or decided by the model at high confidence (moved at >= the move cutoff, or Stage 1 accepted
 the site, an OSM wastewater tag, or a split site). Flagged-not-moved and not-assessed plants get none.
 correction_made = Y when that location is more than AGREE_M from the ICIS point.
+
+PERMITS LINKED TO MORE THAN ONE PLANT (e.g. a WWTP and its collection system share a permit). The row is
+built from one linked plant: a reviewer-confirmed one first, then a model-confirmed one, then the one whose
+confirmed location is nearest the ICIS point, then the highest score. So the ICIS point counts as right if
+it is at any linked plant's confirmed location.
 
 Outputs (correction/diagnostics/exports/):
     icis_location_scores_<YYYYMMDD>.csv
@@ -34,34 +40,36 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C
 
-ICIS_SOURCES = {          # coordinates ICIS itself stores (our geocode of the ICIS address is left out)
-    "icis_fac_frs": "facility coordinate (FRS)",
-    "icis_feat_INF": "permit feature: influent structure",
-    "icis_feat_INO": "permit feature: internal outfall",
-}
+FACILITY = "icis_fac_frs"                      # the facility coordinate (FRS) ICIS stores for a permit
+FEATURES = {"icis_feat_INF", "icis_feat_INO"}  # permit features: influent structure, internal outfall
 AGREE_M = 250.0   # same as 13's LOC_SOURCE_M: a point within this distance of the plant's location is "right"
 # 13 statuses whose location is confident enough to give ECHO as a corrected coordinate
 CONFIDENT = {"verified_correct": "reviewer", "verified_corrected": "reviewer",
              "moved": "model", "kept_model": "model", "kept_osm": "model", "kept_site": "model"}
+CONF_RANK = {"reviewer": 0, "model": 1, "": 2}
+PERMITS_CSV = C.ROOT / "data" / "icis_npdes" / "icis_npdes_permits.csv"
 
 COLUMNS = [
-    ("npdes_permit", "NPDES permit ID"),
-    ("location_type", "Which ICIS coordinate: facility coordinate (FRS), or a permit feature "
-                      "(influent structure / internal outfall). A permit can have several"),
-    ("icis_lat", "Latitude ICIS stores (WGS84)"),
-    ("icis_lon", "Longitude ICIS stores (WGS84)"),
+    ("npdes_permit", "NPDES permit ID (one row per permit)"),
+    ("facility_name", "ICIS facility name"),
+    ("city", "ICIS facility city"),
+    ("state", "ICIS facility state"),
+    ("icis_lat", "Latitude of the facility coordinate ICIS stores for the permit (FRS, WGS84)"),
+    ("icis_lon", "Longitude of the facility coordinate ICIS stores for the permit (FRS, WGS84)"),
     ("stage1_score", "Model probability (0-1) that the treatment plant is on the parcel this point falls in "
                      "(neighbouring parcels with the same owner count as one). Blank: see no_score_reason"),
     ("no_score_reason", "Why stage1_score is blank"),
-    ("correction_made", f"Y = the plant's confirmed location is more than {AGREE_M:.0f} m from this point "
+    ("correction_made", f"Y = the plant's confirmed location is more than {AGREE_M:.0f} m from the ICIS point "
                         f"(corrected_lat/lon). N = within {AGREE_M:.0f} m. Blank = no confirmed location yet"),
-    ("corrected_lat", "The plant's confirmed location (latitude), where there is one"),
+    ("corrected_lat", "The plant's confirmed location (latitude), where there is one. If the permit covers more "
+                      "than one treatment plant, the confirmed location nearest the ICIS point"),
     ("corrected_lon", "The plant's confirmed location (longitude), where there is one"),
     ("distance_m", "Distance from the ICIS point to the confirmed location, in metres"),
     ("confirmed_by", "reviewer = a person checked it; model = the model's decision at high confidence"),
-    ("cwns_id", "CWNS ID of the treatment plant the permit is linked to"),
-    ("facility_name", "CWNS facility name"),
-    ("state", "State"),
+    ("n_features", "Influent-structure and internal-outfall points ICIS stores for the permit "
+                   "(distinct coordinates)"),
+    ("n_features_over_250m", f"How many of those are more than {AGREE_M:.0f} m from the confirmed location. "
+                             f"Blank = no confirmed location yet"),
 ]
 
 
@@ -71,10 +79,11 @@ def hav_m(lat1, lon1, lat2, lon2):
     return 6371008.8 * 2 * np.arcsin(np.sqrt(a))
 
 
-def build_table(seeds: pd.DataFrame, sp: pd.DataFrame, s1: pd.DataFrame, out: pd.DataFrame) -> pd.DataFrame:
-    """seeds: plant_seeds.csv. sp: 01f seed_parcels (seed_id, site_id, match_kind). s1: 05 stage1_sites.
+def score_points(seeds: pd.DataFrame, sp: pd.DataFrame, s1: pd.DataFrame, out: pd.DataFrame) -> pd.DataFrame:
+    """One row per ICIS point per linked CWNS plant (internal; per_permit collapses it).
+    seeds: plant_seeds.csv. sp: 01f seed_parcels (seed_id, site_id, match_kind). s1: 05 stage1_sites.
     out: 13's cwns_corrected_locations."""
-    d = seeds[seeds["source"].isin(ICIS_SOURCES)].copy()
+    d = seeds[seeds["source"].isin(FEATURES | {FACILITY})].copy()
     d = d.rename(columns={"cwns_id": "CWNS_ID"})
     d["CWNS_ID"] = d["CWNS_ID"].astype(str)
     d = d.merge(sp[["seed_id", "site_id", "match_kind"]].drop_duplicates("seed_id"), on="seed_id", how="left")
@@ -82,7 +91,7 @@ def build_table(seeds: pd.DataFrame, sp: pd.DataFrame, s1: pd.DataFrame, out: pd
     d = d.merge(s1[["CWNS_ID", "site_id", "stage1_prob_correct"]], on=["CWNS_ID", "site_id"], how="left")
 
     o = out.assign(CWNS_ID=out["CWNS_ID"].astype(str)).set_index("CWNS_ID")
-    for c in ["FACILITY_NAME", "STATE_CODE", "status", "status_reason", "out_lat", "out_lon"]:
+    for c in ["STATE_CODE", "status", "status_reason", "out_lat", "out_lon"]:
         d[c] = d["CWNS_ID"].map(o[c]) if c in o.columns else pd.NA
 
     has = d["stage1_prob_correct"].notna()
@@ -97,32 +106,74 @@ def build_table(seeds: pd.DataFrame, sp: pd.DataFrame, s1: pd.DataFrame, out: pd
     reason[~no_plant & ~has & (d["match_kind"] != "none")] = "parcel not scored"
     reason[has] = ""
 
-    by = d["status"].map(CONFIDENT)
-    conf = by.notna()
-    dist = hav_m(d["lat"], d["lon"], d["out_lat"], d["out_lon"]).round(0).where(conf)
-    res = pd.DataFrame({
-        "npdes_permit": d["permit_number"],
-        "location_type": d["source"].map(ICIS_SOURCES),
-        "icis_lat": pd.to_numeric(d["lat"], errors="coerce").round(6),
-        "icis_lon": pd.to_numeric(d["lon"], errors="coerce").round(6),
-        "stage1_score": d["stage1_prob_correct"].round(3),
-        "no_score_reason": reason,
-        "correction_made": pd.Series(np.where(dist > AGREE_M, "Y", "N"), index=d.index).where(conf, ""),
-        "corrected_lat": pd.to_numeric(d["out_lat"], errors="coerce").round(6).where(conf),
-        "corrected_lon": pd.to_numeric(d["out_lon"], errors="coerce").round(6).where(conf),
-        "distance_m": dist,
-        "confirmed_by": by.fillna(""),
-        "cwns_id": d["CWNS_ID"],
-        "facility_name": d["FACILITY_NAME"],
-        "state": d["STATE_CODE"],
-    })
-    return res.sort_values(["state", "npdes_permit", "location_type"]).reset_index(drop=True)
+    d["no_score_reason"] = reason
+    d["confirmed_by"] = d["status"].map(CONFIDENT).fillna("")
+    conf = d["confirmed_by"] != ""
+    d["lat"] = pd.to_numeric(d["lat"], errors="coerce")
+    d["lon"] = pd.to_numeric(d["lon"], errors="coerce")
+    d["out_lat"] = pd.to_numeric(d["out_lat"], errors="coerce").where(conf)
+    d["out_lon"] = pd.to_numeric(d["out_lon"], errors="coerce").where(conf)
+    d["distance_m"] = hav_m(d["lat"], d["lon"], d["out_lat"], d["out_lon"]).round(0).where(conf)
+    return d[["permit_number", "source", "lat", "lon", "CWNS_ID", "STATE_CODE", "stage1_prob_correct",
+              "no_score_reason", "confirmed_by", "out_lat", "out_lon", "distance_m"]]
 
 
-def summarize(t: pd.DataFrame) -> None:
+def per_permit(pts: pd.DataFrame, permits: pd.DataFrame | None = None) -> pd.DataFrame:
+    """One row per NPDES permit: its facility coordinate, scored against one linked plant (module docstring),
+    and its permit features counted against that plant's confirmed location. No CWNS columns.
+    permits: icis_npdes_permits.csv (EXTERNAL_PERMIT_NMBR, FACILITY_NAME, CITY, STATE_CODE)."""
+    fac = pts[pts["source"] == FACILITY].copy()
+    fac["_rank"] = fac["confirmed_by"].map(CONF_RANK)
+    fac["_neg_score"] = -fac["stage1_prob_correct"]
+    fac = (fac.sort_values(["permit_number", "_rank", "distance_m", "_neg_score", "CWNS_ID"], na_position="last")
+              .drop_duplicates("permit_number"))
+
+    # permit features: distinct coordinates, measured to the chosen plant's confirmed location
+    ft = pts[pts["source"].isin(FEATURES)].drop_duplicates(["permit_number", "lat", "lon"])
+    ft = ft[["permit_number", "lat", "lon"]].merge(
+        fac[["permit_number", "out_lat", "out_lon"]], on="permit_number", how="left")
+    ft["over"] = hav_m(ft["lat"], ft["lon"], ft["out_lat"], ft["out_lon"]) > AGREE_M
+    ft["conf"] = ft["out_lat"].notna()
+    fstat = ft.groupby("permit_number").agg(n_features=("lat", "size"),
+                                             n_over=("over", "sum"), conf=("conf", "any"))
+
+    res = pd.DataFrame({"npdes_permit": sorted(set(pts["permit_number"]))})
+    f = fac.set_index("permit_number").reindex(res["npdes_permit"])
+    conf = (f["confirmed_by"].fillna("") != "").to_numpy()
+    res["facility_name"] = pd.NA
+    res["city"] = pd.NA
+    res["state"] = f["STATE_CODE"].to_numpy()   # CWNS state, replaced by ICIS's where it has one
+    if permits is not None:
+        p = permits.drop_duplicates("EXTERNAL_PERMIT_NMBR").set_index("EXTERNAL_PERMIT_NMBR")
+        res["facility_name"] = res["npdes_permit"].map(p["FACILITY_NAME"]).replace("", pd.NA)
+        res["city"] = res["npdes_permit"].map(p["CITY"]).replace("", pd.NA)
+        st = res["npdes_permit"].map(p["STATE_CODE"]).replace("", pd.NA)
+        res["state"] = st.fillna(res["state"])
+    res["icis_lat"] = f["lat"].round(6).to_numpy()
+    res["icis_lon"] = f["lon"].round(6).to_numpy()
+    res["stage1_score"] = f["stage1_prob_correct"].round(3).to_numpy()
+    res["no_score_reason"] = f["no_score_reason"].fillna("no facility coordinate in ICIS").to_numpy()
+    dist = f["distance_m"].to_numpy()
+    res["correction_made"] = np.where(~conf, "", np.where(dist > AGREE_M, "Y", "N"))
+    res["corrected_lat"] = f["out_lat"].round(6).to_numpy()
+    res["corrected_lon"] = f["out_lon"].round(6).to_numpy()
+    res["distance_m"] = dist
+    res["confirmed_by"] = f["confirmed_by"].fillna("").to_numpy()
+    s = fstat.reindex(res["npdes_permit"])
+    res["n_features"] = s["n_features"].fillna(0).astype(int).to_numpy()
+    res["n_features_over_250m"] = pd.array(s["n_over"].to_numpy(), dtype="Int64")
+    res.loc[~conf | (res["n_features"] == 0).to_numpy(), "n_features_over_250m"] = pd.NA
+    res.loc[conf & (res["n_features"] == 0).to_numpy(), "n_features_over_250m"] = 0
+    return res.sort_values(["state", "npdes_permit"]).reset_index(drop=True)
+
+
+def summarize(t: pd.DataFrame, pts: pd.DataFrame) -> None:
     has = t["stage1_score"].notna()
-    print(f"\n{len(t):,} ICIS locations, {t['npdes_permit'].nunique():,} permits, {t['cwns_id'].nunique():,} plants")
-    print("by type: " + ", ".join(f"{k} {v:,}" for k, v in t["location_type"].value_counts().items()))
+    n_link = pts[pts["source"] == FACILITY].groupby("permit_number")["CWNS_ID"].nunique()
+    print(f"\n{len(t):,} permits ({int((n_link > 1).sum()):,} linked to more than one treatment plant; "
+          f"one row each)")
+    print(f"permits with influent / internal-outfall points: {int((t['n_features'] > 0).sum()):,} "
+          f"({int(t['n_features'].sum()):,} points)")
     print(f"scored: {int(has.sum()):,} ({has.mean():.1%})")
     for k, v in t.loc[~has, "no_score_reason"].value_counts().items():
         print(f"  no score: {v:>6,}  {k}")
@@ -135,11 +186,14 @@ def summarize(t: pd.DataFrame) -> None:
     if len(c):
         print(f"distance to the confirmed location: median {c['distance_m'].median():.0f} m, "
               f"90th pct {c['distance_m'].quantile(.9):.0f} m")
+        fc = c[c["n_features"] > 0]
+        print(f"permit features more than {AGREE_M:.0f} m from the confirmed location: "
+              f"{int(fc['n_features_over_250m'].sum()):,} of {int(fc['n_features'].sum()):,}")
     for who in ("reviewer", "model"):
         x = t[(t["confirmed_by"] == who) & has]
         if len(x):
             b = pd.cut(x["stage1_score"], [0, .25, .5, .75, .9, 1.0001], right=False)
-            print(f"\nconfirmed by {who}: share of ICIS points within {AGREE_M:.0f} m, by score band"
+            print(f"\nconfirmed by {who}: share of ICIS facility points within {AGREE_M:.0f} m, by score band"
                   + (" (reviewer plants are in the model's training data, so their scores are optimistic)"
                      if who == "reviewer" else ""))
             print(x.groupby(b, observed=True)["correction_made"]
@@ -158,10 +212,15 @@ def main():
     _, sp = SS.load_sites()
     s1 = pd.read_parquet(C.INFERENCE_DIR / "stage1_sites.parquet")
     out = pd.read_parquet(C.OUTPUT_DIR / "cwns_corrected_locations.parquet")
-    print(f"seeds {C.SEEDS_CSV}\nstage1 sites {len(s1):,}\n13 output built {out['built'].iloc[0] if 'built' in out else '?'}")
+    permits = pd.read_csv(PERMITS_CSV, dtype=str, keep_default_na=False,
+                          usecols=["EXTERNAL_PERMIT_NMBR", "FACILITY_NAME", "CITY", "STATE_CODE"])
+    print(f"seeds {C.SEEDS_CSV}\nstage1 sites {len(s1):,}\n13 output built {out['built'].iloc[0] if 'built' in out else '?'}"
+          f"\nICIS permits {PERMITS_CSV}")
 
-    t = build_table(seeds, sp, s1, out)
-    summarize(t)
+    pts = score_points(seeds, sp, s1, out)
+    t = per_permit(pts, permits)
+    assert t["npdes_permit"].is_unique
+    summarize(t, pts)
     od = Path(args.out_dir) if args.out_dir else C.ROOT / "diagnostics" / "exports"
     od.mkdir(parents=True, exist_ok=True)
     p = od / f"icis_location_scores_{date.today():%Y%m%d}.csv"
