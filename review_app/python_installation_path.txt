@@ -1,1 +1,3 @@
-"C:\Users\AMURRA02\AppData\Local\ESRI\conda\pkgs\python-3.11.11-3\Lib\venv\scripts\nt\python.exe"
+InstallDir                                           PythonCondaEnv PythonCondaRoot                                               
+----------                                           -------------- ---------------                                               
+C:\Users\AMURRA02\AppData\Local\Programs\ArcGIS\Pro\ arcgispro-py3  C:\Users\AMURRA02\AppData\Local\Programs\ArcGIS\Pro\bin\Python
