@@ -1,0 +1,1 @@
+"C:\Users\AMURRA02\AppData\Local\ESRI\conda\pkgs\python-3.11.11-3\Lib\venv\scripts\nt\python.exe"
