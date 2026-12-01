@@ -38,6 +38,7 @@ run.
 | — | [review_notes/](review_notes/) | Reviewer notes per round, with the analysis of each. |
 | — | [RESUME_20261005.md](RESUME_20261005.md), [RESUME_20261002.md](RESUME_20261002.md), [RESUME_20260924.md](RESUME_20260924.md), [NEXT_STEPS.md](NEXT_STEPS.md), [PLAN_20261005_detector_population_sites.md](PLAN_20261005_detector_population_sites.md) | Earlier snapshots. History only. |
 | — | [../viewer/README.md](../viewer/README.md) | The map viewer: corrected locations by confidence, candidates, parcels, verify / correct (round 900). |
+| — | [HANDOFF_20261201_cloud_session.md](HANDOFF_20261201_cloud_session.md) | **Resume here (2026-12-01).** What the cloud session changed (multi-source review queue, viewer pending verdicts, master source columns, ICIS export, ArcGIS Online) and the next steps. |
 | — | [09_DATA_FLOW.md](09_DATA_FLOW.md) | **How the apps, the master and the models fit together.** Two purposes, one database of record, the verdict contract, and what changes when the database is deployed. |
 | 6 | [06_TROUBLESHOOTING.md](06_TROUBLESHOOTING.md) | Failures that have actually happened, and what they meant |
 | 7 | [07_OPEN_ITEMS.md](07_OPEN_ITEMS.md) | Known gaps, pending decisions, what to do next |
