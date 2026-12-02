@@ -1,18 +1,23 @@
 """
 stage_bundle.py
 ===============
-Assembles a self-contained, read-only copy of the viewer for Posit Connect
-(DMAP): the app code plus every file it reads, in one folder. From viewer/,
-after build_parcel_bundle.py:
+Assembles a self-contained copy of the viewer for Posit Connect (DMAP): the
+app code plus every file it reads, in one folder. Its verdicts go to a hosted
+PostgreSQL database (VIEWER_DB_URL, set on the Connect content), pending the
+owner's review (viewer/webstore.py); --readonly stages a copy that saves
+nothing. From viewer/, after build_parcel_bundle.py:
 
     python deploy/stage_bundle.py                    # -> deploy/build/connect_bundle/
     python app.py --port 8060   (from that folder)   # try it locally first
 
 THE FOLDER
-    app.py build_data.py explore.py pending.py verdicts.py www/
-    requirements.txt          pinned to the versions installed here
-    data/bundle.json          {"readonly": true, ...} -- the switch build_data
-                              looks for: paths below, bundled parcels, no saving
+    app.py build_data.py explore.py pending.py verdicts.py webstore.py www/
+    requirements.txt          pinned to the versions installed here (+ psycopg)
+    data/bundle.json          {"verdicts": "web", "readonly": false, ...} -- the
+                              switch build_data looks for: paths below, bundled
+                              parcels, verdicts to the hosted database
+    data/locks.json           plants in a review round (app.db, not 900):
+                              refused, as the local viewer refuses them
     data/cwns_corrected_locations.parquet, cwns_sites.parquet,
          cwns_detections.parquet, viewer_candidates.parquet,
          viewer_objects.parquet  13's output (output_multi/)
@@ -39,7 +44,7 @@ import explore     # noqa: E402
 
 OUT_DEFAULT = VIEWER / "deploy" / "build" / "connect_bundle"
 PARCELS_DEFAULT = VIEWER / "deploy" / "build" / "viewer_parcels.parquet"
-CODE = ["app.py", "build_data.py", "explore.py", "pending.py", "verdicts.py"]
+CODE = ["app.py", "build_data.py", "explore.py", "pending.py", "verdicts.py", "webstore.py"]
 # what the deployed app imports (h3 is only for the live mirror; not needed)
 PACKAGES = ["starlette", "uvicorn", "pandas", "numpy", "pyarrow", "geopandas", "pyogrio", "shapely", "duckdb"]
 
@@ -56,6 +61,7 @@ def main():
     ap = argparse.ArgumentParser(description="Stage a read-only viewer bundle for Posit Connect.")
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT)
     ap.add_argument("--parcels", type=Path, default=PARCELS_DEFAULT)
+    ap.add_argument("--readonly", action="store_true", help="a copy that saves no verdicts")
     a = ap.parse_args()
     if build_data.BUNDLE_DIR:
         raise SystemExit("Run this from the repo's viewer/, not from a staged bundle.")
@@ -91,10 +97,22 @@ def main():
 
     import pandas as pd
     built = str(pd.read_parquet(build_data.OUTPUT_PARQUET, columns=["built"])["built"].iloc[0])
-    meta = {"readonly": True, "output_built": built, "output_from": f"{share.parent.name}/{share.name}",
+    meta = {"readonly": a.readonly, "verdicts": "none" if a.readonly else "web", "output_built": built, "output_from": f"{share.parent.name}/{share.name}",
             "master_layer": build_data.latest_master_layer(), "git_commit": git_commit(),
             "staged_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     (a.out / "data" / "bundle.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    # locks: plants in a review round, from the review app's app.db (the same rule as verdicts.status)
+    import sqlite3
+    db = VIEWER.parent / "review_app" / "data" / "app.db"
+    locks = {}
+    if db.exists():
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        for cid, rnd, rev, v in con.execute("SELECT cwns_id, review_round, reviewed, plant_verdict "
+                                            "FROM plants WHERE review_round != 900"):
+            locks[str(cid)] = {"review_round": rnd, "reviewed": rev, "plant_verdict": v}
+        con.close()
+    (a.out / "data" / "locks.json").write_text(json.dumps(locks), encoding="utf-8")
 
     reqs = []
     for p in PACKAGES:
@@ -102,12 +120,21 @@ def main():
             reqs.append(f"{p}=={metadata.version(p)}")
         except metadata.PackageNotFoundError:
             raise SystemExit(f"{p} is not installed here; install it so the bundle can pin its version")
+    if not a.readonly:              # PostgreSQL driver: pinned when installed here, else a floor
+        try:
+            reqs.append(f"psycopg[binary]=={metadata.version('psycopg')}")
+        except metadata.PackageNotFoundError:
+            reqs.append("psycopg[binary]>=3.1")
     (a.out / "requirements.txt").write_text("\n".join(reqs) + "\n", encoding="utf-8")
 
     size = sum(f.stat().st_size for f in a.out.rglob("*") if f.is_file())
     print(f"staged {a.out}  ({size / 1e6:,.0f} MB)")
     print(json.dumps(meta, indent=2))
-    print(f"review logs: {len(logs)}; Python here: {sys.version.split()[0]}")
+    print(f"review logs: {len(logs)}; locked plants: {len(locks)}; Python here: {sys.version.split()[0]}")
+    if not a.readonly:
+        print("\nOn the Connect content (Vars panel) set VIEWER_DB_URL =\n"
+              "  postgresql://<user>:<password>@<host>:5432/<db>?sslmode=require\n"
+              "To try it locally first, set VIEWER_DB_URL=sqlite:///C:/temp/web_verdicts.db")
     print("\nTry it:   cd", a.out, "&& python app.py --port 8060")
     print("Deploy:   rsconnect deploy fastapi --entrypoint app:app "
           "--title \"CWNS Treatment Plant Locations\" -n <server-nickname>", a.out)

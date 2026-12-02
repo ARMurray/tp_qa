@@ -102,11 +102,13 @@ def status() -> dict:
     return out
 
 
-def save(payload: dict, plant: dict, cands: list[dict]) -> dict:
-    """payload: cwns_id, verdict, parcel, site_parcels, lat, lon, notes.
+def build_row(payload: dict, plant: dict, cands: list[dict], reviewer: str = None, reviewed_at: str = None) -> dict:
+    """The verdict record (app.db plants columns) for a viewer payload, validated. Shared by save()
+    here and the deployed viewer's hosted store (webstore.py), so both write the same thing.
+    payload: cwns_id, verdict, parcel, site_parcels, lat, lon, notes.
     plant: the viewer's plant record (state, rlat/rlon, rparcel, s1, reason).
     cands: the plant's scored candidates (for candidate_rank).
-    Returns the stored row, or raises ValueError with a message for the user."""
+    Raises ValueError with a message for the user."""
     pid = str(payload.get("cwns_id") or "")
     verdict = payload.get("verdict")
     if verdict not in VERDICTS:
@@ -134,16 +136,8 @@ def save(payload: dict, plant: dict, cands: list[dict]) -> dict:
     if verdict not in ("candidate_correct", "reported_correct"):
         sites = []
 
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    conn = _connect()
-    try:
-        cur = conn.execute("SELECT review_round, reviewed FROM plants WHERE cwns_id = ?",
-                           (pid,)).fetchone()
-        if cur is not None and cur["review_round"] != VIEWER_ROUND:
-            what = "reviewed" if cur["reviewed"] else "queued, not yet reviewed,"
-            raise ValueError(f"{pid} is {what} in review round {cur['review_round']}; "
-                             f"change it in the review app")
-        row = {
+    now = reviewed_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return {
             "cwns_id": pid, "state_code": plant.get("state"),
             "latitude": plant.get("rlat"), "longitude": plant.get("rlon"),
             "reported_ll_uuid": plant.get("rparcel"),
@@ -157,9 +151,47 @@ def save(payload: dict, plant: dict, cands: list[dict]) -> dict:
             "candidate_rank": rank, "truth_rank": rank,
             "truth_latitude": lat, "truth_longitude": lon,
             "confirmation_type": "independent" if verdict == "candidate_correct" else None,
-            "reviewer_notes": notes, "reviewed_at": now, "reviewer": getpass.getuser(),
+            "reviewer_notes": notes, "reviewed_at": now, "reviewer": reviewer or getpass.getuser(),
             "pop_served": plant.get("pop"),
         }
+
+
+def locked_message(pid: str, review_round, reviewed) -> str:
+    what = "reviewed" if reviewed else "queued, not yet reviewed,"
+    return f"{pid} is {what} in review round {review_round}; change it in the review app"
+
+
+def save(payload: dict, plant: dict, cands: list[dict], reviewer: str = None, reviewed_at: str = None) -> dict:
+    """Writes the verdict into app.db as round 900 and returns the stored row, or raises ValueError.
+    reviewer / reviewed_at default to the local user and now."""
+    return write_row(build_row(payload, plant, cands, reviewer, reviewed_at))
+
+
+def from_web(w: dict) -> dict:
+    """An accepted deployed-viewer submission (webstore row) as an app.db round-900 row. The record was
+    built by build_row when it was submitted; queue_slice 'web' keeps the channel
+    (review_app/sync/pull_web_verdicts.py)."""
+    keep = ["cwns_id", "state_code", "latitude", "longitude", "reported_ll_uuid", "stage1_prob_correct",
+            "trigger_reason", "plant_verdict", "selected_ll_uuid", "site_ll_uuids", "candidate_rank",
+            "truth_latitude", "truth_longitude", "reviewer_notes", "reviewed_at", "reviewer", "pop_served"]
+    row = {k: w.get(k) for k in keep}
+    row.update({"review_task": "viewer", "queue_slice": "web", "model_version": "viewer",
+                "review_round": VIEWER_ROUND, "is_holdout": 0, "reviewed": 1,
+                "truth_rank": w.get("candidate_rank"),
+                "confirmation_type": "independent" if w.get("plant_verdict") == "candidate_correct" else None})
+    return row
+
+
+def write_row(row: dict) -> dict:
+    """Writes a built verdict row into app.db as round 900 (replacing an earlier round-900 verdict on the
+    plant); refuses a plant locked in another round."""
+    pid = row["cwns_id"]
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT review_round, reviewed FROM plants WHERE cwns_id = ?",
+                           (pid,)).fetchone()
+        if cur is not None and cur["review_round"] != VIEWER_ROUND:
+            raise ValueError(locked_message(pid, cur["review_round"], cur["reviewed"]))
         cols = ", ".join(row)
         conn.execute(f"INSERT OR REPLACE INTO plants ({cols}) VALUES "
                      f"({', '.join('?' * len(row))})", list(row.values()))

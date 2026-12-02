@@ -57,6 +57,9 @@ if BUNDLE_DIR:
 PARCELS_BUNDLE = (BUNDLE_DIR / "viewer_parcels.parquet") if BUNDLE_DIR else \
     (Path(os.environ["VIEWER_PARCELS"]) if os.environ.get("VIEWER_PARCELS") else None)
 READONLY = os.environ.get("VIEWER_READONLY", "").lower() in ("1", "true", "yes") or bool(BUNDLE.get("readonly"))
+# Where verdicts go: "app.db" (the review app's database, local) or "web" (a hosted database named by
+# VIEWER_DB_URL, for the deployed viewer; see webstore.py). A bundle asks for "web" in bundle.json.
+VERDICT_STORE = "web" if (os.environ.get("VIEWER_DB_URL") or BUNDLE.get("verdicts") == "web") else "app.db"
 OUTPUT_PARQUET = Path(os.environ.get("VIEWER_OUTPUT", SHARE / "cwns_corrected_locations.parquet"))
 MASTER_LAYER_RE = r"^CWNS_Locations_(\d{8})(_v\d+)?$"
 

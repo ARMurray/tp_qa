@@ -143,21 +143,35 @@ viewer at another app.db for testing.
 Population served is shown for every plant: from 13's output (written since
 2026-10-05), else from app.db for plants that were ever queued.
 
-## Deployed read-only copy: Posit Connect (2026-12-02)
+## Deployed copy: Posit Connect (2026-12-02)
 
-A copy for other EPA users runs on the DMAP Posit Connect server. It shows
-everything above except **verify / correct** (read-only: no app.db, nothing
-saved, `/api/reload` refused). It carries its own data, so it needs no Regrid
-mirror, warehouse database or S3:
+A copy for other EPA users runs on the DMAP Posit Connect server. It is the
+same viewer, verify / correct included, with three differences:
 
-- **Parcels:** only the ~140k the viewer draws for some plant (every scored
-  candidate, each plant's reported, CWNS-point, moved-to, re-rank #1 and site
-  parcels, reviewer-chosen parcels, parcels under detected objects), in
-  `viewer_parcels.parquet`. The window layer becomes **Candidate parcels
-  (zoom 14+)**. Full parcels and shared verdicts wait for a schema in the
-  warehouse PostGIS database.
-- **Everything else:** 13's output, the master and the review logs, copied
-  into the bundle's `data/`.
+- **Verdicts go to a hosted PostgreSQL database**, not app.db
+  (`webstore.py`, table `viewer_verdicts`, created on first use), under the
+  signed-in Connect user, as **pending**. Users can withdraw their own pending
+  verdict. Everyone's pending verdicts show on the map within a minute
+  ("Saved, not yet published"). Plants in a review round are refused, as
+  locally (`data/locks.json`).
+- **You accept or reject them** on the work computer, which writes accepted
+  ones into app.db as round 900 (keeping the submitter and time; channel
+  `queue_slice = 'web'`), then close round 900 as usual. Nobody's verdict
+  reaches the master or training unreviewed (09_DATA_FLOW, "Moderation"):
+  ```
+  python -m sync.pull_web_verdicts                    # from review_app/: list pending
+  python -m sync.pull_web_verdicts --accept 12 15     # or --accept-all, --reject 13 --note "..."
+  python -m sync.close_round --round 900
+  ```
+  with `TPQA_WEB_DB_URL` set to the same database URL.
+- **It carries its own data**: 13's output, the master, the review logs and
+  the ~140k parcels the viewer draws for some plant (every scored candidate,
+  each plant's reported, CWNS-point, moved-to, re-rank #1 and site parcels,
+  reviewer-chosen parcels, parcels under detected objects) in
+  `viewer_parcels.parquet`. No Regrid mirror, so the window layer becomes
+  **Candidate parcels (zoom 14+)**, and "This parcel is the plant" works on
+  those parcels; any other spot is a clicked point. Full parcels wait for
+  the warehouse PostGIS schema.
 
 Rebuild after every new 13 output. On the work computer (it has the mirror),
 from `viewer/`:
@@ -167,22 +181,28 @@ python deploy/build_parcel_bundle.py      # deploy/build/viewer_parcels.parquet 
 python deploy/stage_bundle.py             # deploy/build/connect_bundle/
 ```
 
-Try the staged copy locally (`python app.py --port 8060` from
-`deploy/build/connect_bundle/`), then deploy with rsconnect-python
-(`pip install rsconnect-python`; once per computer, `rsconnect add --server
-<Connect URL> --name epa --api-key <key from Connect>`):
+Try the staged copy locally against a throwaway database (from
+`deploy/build/connect_bundle/`, PowerShell:
+`$env:VIEWER_DB_URL = "sqlite:///C:/temp/web_verdicts.db"; python app.py --port 8060`),
+then deploy with rsconnect-python (`pip install rsconnect-python`; once per
+computer, `rsconnect add --server <Connect URL> --name epa --api-key <key from Connect>`):
 
 ```
 rsconnect deploy fastapi --entrypoint app:app --title "CWNS Treatment Plant Locations" -n epa deploy/build/connect_bundle
 ```
 
-`fastapi` is rsconnect's mode for any ASGI app (the viewer is Starlette).
-Redeploying the same folder from the same computer updates the same content
-item. Who can open it is set in Connect's access panel.
+On the content in Connect, set the environment variable **VIEWER_DB_URL** =
+`postgresql://<user>:<password>@<host>:5432/<db>?sslmode=require` (Vars
+panel; never in the bundle), and who can open it (Access panel). The
+database login needs CREATE TABLE once, then SELECT / INSERT / UPDATE on
+`viewer_verdicts`. Redeploying the same folder from the same computer
+updates the same content item; the database keeps every verdict across
+redeploys.
 
-How it works: `build_data.py` looks for `data/bundle.json` next to the app
-(or a folder named by `VIEWER_DATA_DIR`). When present, every path comes from
-that folder, parcels come from `explore.BundledParcels`, and
-`"readonly": true` switches saving off. `VIEWER_READONLY=1` does the last part
-alone. All URLs in `www/` are relative, so the app works under Connect's
+`fastapi` is rsconnect's mode for any ASGI app (the viewer is Starlette).
+`build_data.py` looks for `data/bundle.json` next to the app (or a folder
+named by `VIEWER_DATA_DIR`): every path then comes from that folder, parcels
+from `explore.BundledParcels`, verdicts from `webstore` (`"verdicts": "web"`).
+`stage_bundle.py --readonly` (or `VIEWER_READONLY=1`) stages a copy that
+saves nothing. All URLs in `www/` are relative, for Connect's
 `/content/<id>/` prefix. `deploy/build/` is gitignored.

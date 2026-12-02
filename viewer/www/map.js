@@ -137,7 +137,9 @@ let viewSeq = 0;
 // Verify / correct (writes the review app's app.db as round 900; see viewer/verdicts.py)
 let VSTATUS = {};               // cwns_id -> app.db row (viewer verdicts and locked rounds)
 let READONLY = false;
-let PARCELS_BUNDLED = false;    // parcels from the deployed bundle, not the Regrid mirror           // deployed copy (app.py / build_data.READONLY): show, never save
+let PARCELS_BUNDLED = false;
+let WEB = false;                // deployed copy: verdicts go to the hosted database, pending the owner's review
+let ME = "";                    // the signed-in user (Posit Connect), for withdrawing your own submission    // parcels from the deployed bundle, not the Regrid mirror           // deployed copy (app.py / build_data.READONLY): show, never save
 let VIEWER_ROUND = 900;
 let pending = null;             // { verdict, parcel, sites: [], lat, lon }
 let pickMode = false;
@@ -902,7 +904,18 @@ function renderVerify() {
     return;
   }
   let saved = "";
-  if (v && v.viewer && v.reviewed) {
+  if (WEB && v && v.viewer && v.reviewed) {
+    const mine = v.reviewer === ME && v.web_status === "pending";
+    saved = `<div class="vsaved">${v.web_status === "accepted" ? "Accepted" : "Submitted"}: ` +
+      `<b>${esc(VERDICT_LABELS[v.plant_verdict] || v.plant_verdict)}</b>` +
+      (v.selected_ll_uuid ? `<div class="sub">parcel ${esc(v.selected_ll_uuid)}</div>` : "") +
+      (v.site_ll_uuids ? `<div class="sub">also: ${esc(v.site_ll_uuids)}</div>` : "") +
+      (v.truth_latitude !== null && v.truth_latitude !== undefined ? `<div class="sub">${fmt(v.truth_latitude, 6)}, ${fmt(v.truth_longitude, 6)}</div>` : "") +
+      (v.reviewer_notes ? `<div class="sub">${esc(v.reviewer_notes)}</div>` : "") +
+      `<div class="sub">${esc(v.reviewer || "")} · ${esc(v.reviewed_at || "")} · ` +
+      (v.web_status === "accepted" ? "accepted; on the map after the next model output" : "waiting for review by the project team") +
+      `</div>` + (mine ? ` <a id="v-undo">withdraw</a>` : "") + `</div>`;
+  } else if (v && v.viewer && v.reviewed) {
     saved = `<div class="vsaved">Saved: <b>${esc(VERDICT_LABELS[v.plant_verdict] || v.plant_verdict)}</b>` +
       (v.selected_ll_uuid ? `<div class="sub">parcel ${esc(v.selected_ll_uuid)}</div>` : "") +
       (v.site_ll_uuids ? `<div class="sub">also: ${esc(v.site_ll_uuids)}</div>` : "") +
@@ -928,7 +941,8 @@ function renderVerify() {
     `<button id="v-pick" class="vbtn">${pickMode ? "Click the map…" : "Pick a point"}</button>` +
     `<button id="v-ni" class="vbtn">Needs more info</button></div>` +
     `<div class="cand-note">To pick a parcel, click it (or a candidate row) and use <b>This parcel is the plant</b> on its card. ` +
-    `Saved to the review app's app.db as round ${VIEWER_ROUND}; feeds the master and training, not calibration.</div>`;
+    (WEB ? `Submitted for review by the project team; once accepted it updates the location database and the next model's training.</div>`
+         : `Saved to the review app's app.db as round ${VIEWER_ROUND}; feeds the master and training, not calibration.</div>`);
   $("v-confirm").onclick = () => { pending = confirmShown(p); renderVerify(); };
   $("v-pick").onclick = () => { setPickMode(!pickMode); renderVerify(); };
   $("v-ni").onclick = () => { pending = { verdict: "needs_info", sites: [] }; renderVerify(); };
@@ -950,9 +964,10 @@ async function saveVerdict() {
     return;
   }
   const s = d.saved;
-  VSTATUS[p.id] = { ...s, viewer: true, locked: false };
+  VSTATUS[p.id] = { ...s, viewer: true, locked: false, web_status: WEB ? "pending" : undefined };
   pending = null;
-  statusEl.textContent = `saved: ${p.id} ${s.plant_verdict} (shown as pending until close_round)`;
+  statusEl.textContent = WEB ? `submitted: ${p.id} ${s.plant_verdict} (waiting for review by the project team)`
+                             : `saved: ${p.id} ${s.plant_verdict} (shown as pending until close_round)`;
   replacePlant(d.plant);
 }
 
@@ -973,7 +988,8 @@ function replacePlant(np) {
 
 async function undoVerdict() {
   const p = selected;
-  if (!confirm("Remove this viewer verdict? (Only undoes it in app.db; if close_round already ran, the master keeps it.)")) return;
+  if (!confirm(WEB ? "Withdraw your submitted verdict?"
+                    : "Remove this viewer verdict? (Only undoes it in app.db; if close_round already ran, the master keeps it.)")) return;
   const r = await fetch("api/verdict/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwns_id: p.id }) });
   const d = await r.json().catch(() => ({}));
   delete VSTATUS[p.id];
@@ -988,6 +1004,8 @@ async function loadVerdictStatus() {
     VSTATUS = d.plants || {};
     VIEWER_ROUND = d.round || VIEWER_ROUND;
     READONLY = !!d.readonly;
+    WEB = !!d.web;
+    ME = d.user || "";
     if (selected) renderVerify();
   } catch (err) {
     console.warn("verdict status not loaded", err);

@@ -112,6 +112,25 @@ Synchronize, then Overwrite from the item; and "Create thumbnail from map".
 They are copies to read. Edits made in ArcGIS Online never come back to the
 master; corrections go through the viewer or the review app.
 
+## The deployed viewer (Posit Connect, 2026-12-02)
+
+The first step of the deployment below. The viewer runs on DMAP's Posit
+Connect for other EPA users, carrying its own copy of the data (13's output,
+the master, review logs, the ~140k parcels it draws). Its verdicts follow the
+same contract but a different first stop:
+
+```
+ deployed viewer --> hosted PostgreSQL (viewer_verdicts, 'pending', signed-in user)
+                         | owner: review_app/sync/pull_web_verdicts.py --accept / --reject
+                         v
+                     app.db round 900 (queue_slice 'web') --close_round--> master --> ...
+```
+
+So moderation (below) is in place: an accepted web verdict is an ordinary
+round-900 verdict from then on. The hosted database holds only these
+submissions for now; app.db and the master stay where they are. Details:
+`viewer/README.md`, "Deployed copy".
+
 ## When the database is deployed
 
 - The review app is shelved until the next model cycle.
