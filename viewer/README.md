@@ -188,7 +188,7 @@ then deploy with rsconnect-python (`pip install rsconnect-python`; once per
 computer, `rsconnect add --server <Connect URL> --name epa --api-key <key from Connect>`):
 
 ```
-rsconnect deploy fastapi --entrypoint app:app --title "CWNS Treatment Plant Locations" -n epa --override-python-version 3.14.3 deploy/build/connect_bundle
+rsconnect deploy fastapi --entrypoint app:app --title "OWM_Infrastructure_Viewer" -n epa --override-python-version 3.14.3 deploy/build/connect_bundle
 ```
 
 Connect (DMAP) offers only Python 3.14: stage with `--connect-python 3.14`

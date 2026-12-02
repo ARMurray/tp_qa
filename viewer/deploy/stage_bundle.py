@@ -162,7 +162,7 @@ def main():
               "To try it locally first, set VIEWER_DB_URL=sqlite:///C:/temp/web_verdicts.db")
     print("\nTry it:   cd", a.out, "&& python app.py --port 8060")
     print("Deploy:   rsconnect deploy fastapi --entrypoint app:app "
-          "--title \"CWNS Treatment Plant Locations\" -n <server-nickname>"
+          "--title \"OWM_Infrastructure_Viewer\" -n <server-nickname>"
           + (f" --override-python-version <Connect's full version, e.g. {a.connect_python}.3>" if a.connect_python else ""),
           a.out)
     print("          (rsconnect-python/ in the folder remembers the content item: redeploys update it)")
