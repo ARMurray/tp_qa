@@ -86,18 +86,22 @@ def main():
     if missing:
         raise SystemExit("missing input(s):\n  " + "\n  ".join(missing))
 
-    # rsconnect keeps which Connect content this folder deploys to in rsconnect-python/. Wiping it made
-    # every redeploy a NEW content item (without the old one's VIEWER_DB_URL); carry it over (2026-12-02).
-    keep = a.out / "rsconnect-python"
-    saved = a.out.parent / "_rsconnect-python.keep"
-    if saved.exists():
-        shutil.rmtree(saved)
-    if keep.exists():
-        shutil.move(str(keep), str(saved))
+    # Publishing tools keep which Connect content this folder deploys to inside it: rsconnect in
+    # rsconnect-python/, Positron's Publisher in .posit/ (its configuration and deployment record).
+    # Wiping them made every redeploy a NEW content item without the old one's VIEWER_DB_URL; carry
+    # them over (2026-12-02).
+    carried = []
+    for name in ("rsconnect-python", ".posit"):
+        keep, saved = a.out / name, a.out.parent / f"_{name.strip('.')}.keep"
+        if saved.exists():
+            shutil.rmtree(saved)
+        if keep.exists():
+            shutil.move(str(keep), str(saved))
+            carried.append((saved, keep))
     if a.out.exists():
         shutil.rmtree(a.out)
     (a.out / "data" / "review_logs").mkdir(parents=True)
-    if saved.exists():
+    for saved, keep in carried:
         shutil.move(str(saved), str(keep))
     for f in CODE:
         shutil.copy2(VIEWER / f, a.out / f)
