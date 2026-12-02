@@ -1,6 +1,13 @@
 /* Layout and look follow sewershed_plus's viewer (shiny_app/www/styles.css). */
 html, body { margin: 0; height: 100%; font: 13px -apple-system, "Segoe UI", sans-serif; }
-#map { position: absolute; inset: 0; background: #0e1116; }
+/* The page never scrolls: it is one full-window map. Without this, anything a
+   pixel past the window edge gave the document scrollbars; with Chrome's
+   classic (space-taking) scrollbars that shrank the map, deck.gl resized its
+   canvas, the overflow went away, the scrollbars went away, the map grew back
+   ... -- the jitter and pulsing scrollbars seen in Chrome but not in Edge,
+   whose overlay scrollbars take no space (2026-12-02). */
+html, body { overflow: hidden; overscroll-behavior: none; }
+#map { position: fixed; inset: 0; overflow: hidden; background: #0e1116; }
 
 /* ---- title bar: overlays the top of the map; everything pinned to the top
    sits below it (--bar). ------------------------------------------------ */
