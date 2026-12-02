@@ -188,8 +188,16 @@ then deploy with rsconnect-python (`pip install rsconnect-python`; once per
 computer, `rsconnect add --server <Connect URL> --name epa --api-key <key from Connect>`):
 
 ```
-rsconnect deploy fastapi --entrypoint app:app --title "CWNS Treatment Plant Locations" -n epa deploy/build/connect_bundle
+rsconnect deploy fastapi --entrypoint app:app --title "CWNS Treatment Plant Locations" -n epa --override-python-version 3.14.3 deploy/build/connect_bundle
 ```
+
+Connect (DMAP) offers only Python 3.14: stage with `--connect-python 3.14`
+(loosened pins) and deploy with `--override-python-version 3.14.3`, or
+rsconnect asks for the local Python and Connect refuses it or builds with
+the wrong one. `deploy/build/connect_bundle/rsconnect-python/` records which
+content item the folder deploys to; stage_bundle keeps it, so redeploys
+update the same item (and keep its VIEWER_DB_URL). If it is lost, pass
+`--app-id <content GUID>` (Connect: the content's Info panel) once.
 
 On the content in Connect, set the environment variable **VIEWER_DB_URL** =
 `postgresql://<user>:<password>@<host>:5432/<db>?sslmode=require` (Vars

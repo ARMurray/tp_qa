@@ -86,9 +86,19 @@ def main():
     if missing:
         raise SystemExit("missing input(s):\n  " + "\n  ".join(missing))
 
+    # rsconnect keeps which Connect content this folder deploys to in rsconnect-python/. Wiping it made
+    # every redeploy a NEW content item (without the old one's VIEWER_DB_URL); carry it over (2026-12-02).
+    keep = a.out / "rsconnect-python"
+    saved = a.out.parent / "_rsconnect-python.keep"
+    if saved.exists():
+        shutil.rmtree(saved)
+    if keep.exists():
+        shutil.move(str(keep), str(saved))
     if a.out.exists():
         shutil.rmtree(a.out)
     (a.out / "data" / "review_logs").mkdir(parents=True)
+    if saved.exists():
+        shutil.move(str(saved), str(keep))
     for f in CODE:
         shutil.copy2(VIEWER / f, a.out / f)
     shutil.copytree(VIEWER / "www", a.out / "www")
@@ -152,7 +162,10 @@ def main():
               "To try it locally first, set VIEWER_DB_URL=sqlite:///C:/temp/web_verdicts.db")
     print("\nTry it:   cd", a.out, "&& python app.py --port 8060")
     print("Deploy:   rsconnect deploy fastapi --entrypoint app:app "
-          "--title \"CWNS Treatment Plant Locations\" -n <server-nickname>", a.out)
+          "--title \"CWNS Treatment Plant Locations\" -n <server-nickname>"
+          + (f" --override-python-version <Connect's full version, e.g. {a.connect_python}.3>" if a.connect_python else ""),
+          a.out)
+    print("          (rsconnect-python/ in the folder remembers the content item: redeploys update it)")
 
 
 if __name__ == "__main__":
