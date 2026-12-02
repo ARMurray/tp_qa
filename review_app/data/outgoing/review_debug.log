@@ -712,3 +712,7 @@
 2026-12-01T17:04:44  BROWSER drew plant=54001032001 rows=5 outlines=5/5 reported_outline=yes
 2026-12-01T17:04:56  plant 55004990001 WI round=7 slice=uncertain task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
 2026-12-01T17:04:56  BROWSER drew plant=55004990001 rows=5 outlines=5/5 reported_outline=yes
+2026-12-02T10:40:54  plant 17009403002 IL round=7 slice=audit task=candidate_pick candidates=5 with_outline=5 reported_parcel=yes reported_outline=yes
+2026-12-02T10:40:54  BROWSER drew plant=17009403002 rows=5 outlines=5/5 reported_outline=yes
+2026-12-02T10:41:24  plant 37005301003 NC round=7 slice=audit task=candidate_pick candidates=1 with_outline=1 reported_parcel=yes reported_outline=yes
+2026-12-02T10:41:24  BROWSER drew plant=37005301003 rows=1 outlines=1/1 reported_outline=yes
