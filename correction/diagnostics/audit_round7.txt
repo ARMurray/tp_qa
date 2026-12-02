@@ -1,0 +1,50 @@
+=== Round 7 audit: precision of automated moves ===
+Model output: correction\diagnostics\output_multi\cwns_corrected_locations.parquet (built 2026-11-06)
+Audit plants: 100; reviewed: 100
+Rank 1 = 13's moved-to parcel: 100 of 100
+
+--- By stratum ---
+audit_stratum  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
+  stage1_site       50     46                0              3           1           0     92.0%   81%-97%
+       stage2       50     47                3              0           0           0     94.0%   84%-98%
+
+--- Combined (weighted by eligible moves, 3,032) ---
+  stage1_site: eligible 2,287, W = 0.754, p = 92.0%
+  stage2: eligible 745, W = 0.246, p = 94.0%
+  precision 92.5%, 95% CI 86.6%-98.4%  (target > 90% on the lower bound: NOT MET)
+  expected wrong moves nationally: about 228 of 3,032
+
+--- By population band ---
+pop_band  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
+  100-1k       46     45                1              0           0           0     97.8%  89%-100%
+     >1k       54     48                2              3           1           0     88.9%   78%-95%
+
+--- By stratum and population band ---
+        stratum_band  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
+stage1_site / 100-1k       16     16                0              0           0           0    100.0%  81%-100%
+   stage1_site / >1k       34     30                0              3           1           0     88.2%   73%-95%
+     stage2 / 100-1k       30     29                1              0           0           0     96.7%   83%-99%
+        stage2 / >1k       20     18                2              0           0           0     90.0%   70%-97%
+
+--- By the source that led the move ---
+                               led_by  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
+                            cwns_addr        7      7                0              0           0           0    100.0%  65%-100%
+              cwns_addr+icis_fac_addr       16     16                0              0           0           0    100.0%  81%-100%
+                           cwns_point       15     14                1              0           0           0     93.3%   70%-99%
+              cwns_point+icis_fac_frs        2      2                0              0           0           0    100.0%  34%-100%
+cwns_point+icis_fac_frs+icis_feat_INO        1      1                0              0           0           0    100.0%  21%-100%
+                        icis_fac_addr        9      7                0              2           0           0     77.8%   45%-94%
+                         icis_fac_frs       43     39                2              1           1           0     90.7%   78%-96%
+           icis_fac_frs+icis_feat_INF        1      1                0              0           0           0    100.0%  21%-100%
+                        icis_feat_INF        5      5                0              0           0           0    100.0%  57%-100%
+                        icis_feat_INO        1      1                0              0           0           0    100.0%  21%-100%
+
+--- Every plant not scored right ---
+    CWNS_ID audit_stratum pop_band         outcome  candidate_rank        led_by      moved_m  truth_to_moved_m  rerank_score reviewer_notes
+17000075001   stage1_site      >1k   truth_outside             NaN  icis_fac_frs   163.578612              39.0           NaN           None
+37005301003   stage1_site      >1k      false_move             NaN  icis_fac_frs   696.067138               NaN           NaN           None
+55000000052   stage1_site      >1k   truth_outside             NaN icis_fac_addr 14075.210517           15490.0           NaN           None
+51000308006   stage1_site      >1k   truth_outside             NaN icis_fac_addr  4461.110974            4397.0           NaN           None
+01000004002        stage2      >1k wrong_candidate             2.0  icis_fac_frs   110.406222               NaN      0.963920           None
+17009403002        stage2   100-1k wrong_candidate             2.0  icis_fac_frs   782.685396               NaN      0.987532           None
+06008006006        stage2      >1k wrong_candidate             2.0    cwns_point   300.684500               NaN      0.951293           None
