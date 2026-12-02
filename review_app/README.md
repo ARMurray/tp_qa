@@ -77,6 +77,21 @@ the one thing I couldn't verify without seeing your actual folder structure.
    manual process). `holdout_truth_round{N}.parquet` is merged into HPC's
    `holdout_truth.parquet` **by hand** and must never reach training.
 
+## Other treatment plants nearby
+
+The map shows every other CWNS treatment plant within 5 km of the plant's
+reported point as a purple dot, and the sidebar lists them nearest first with
+distance and population served (click one to pan to it). The layer switch at
+the top right turns them off. Added 2026-12-02 after the round 7 audit: in a
+town with two plants, a candidate that is plainly a treatment plant can be
+the *other* plant (CWNS 17009403002, a 701-person lagoon, vs Altamont STP
+South 1.3 km away).
+
+Locations come from the master's newest layer: the reviewer's corrected point
+where there is one, else the reported point. Nothing from the models is
+shown, so audit plants stay blind. `backend/nearby.py`; test:
+`python tests/test_nearby.py`.
+
 ## Known limitations
 
 - `10_build_review_queue.py`'s round 2+ behavior for holdout: after round 1,
@@ -103,6 +118,7 @@ review_app/
 │   ├── db.py               SQLite schema + queries
 │   ├── models.py            Verdict payload validation
 │   ├── parcels.py            Live DuckDB lookups against local Regrid
+│   ├── nearby.py              Other treatment plants within 5 km (from the master)
 │   ├── queue_loader.py        Imports a round's queue parquet -> SQLite
 │   └── routes/
 │       ├── plants.py           GET next plant / status / by-id

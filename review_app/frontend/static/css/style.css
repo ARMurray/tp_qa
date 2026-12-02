@@ -228,3 +228,14 @@ html, body, #app { height: 100%; margin: 0; font-family: -apple-system, Segoe UI
 /* Blinded audit plants and the merged queue list (2026-10-13) */
 .nav-slice-dot.queue { background: #95a5a6; }
 .blind-note { font-size: 12px; color: #888; margin: 0 0 6px; font-style: italic; }
+
+/* Other treatment plants nearby (backend/nearby.py) -- purple, distinct from
+   the candidate palette and the white reported star. */
+#nearby-plants { margin-top: 8px; font-size: 0.85em; }
+.nearby-head { font-weight: bold; margin-bottom: 2px; }
+.nearby-none { color: #888; }
+.nearby-item { cursor: pointer; padding: 2px 0; }
+.nearby-item:hover { text-decoration: underline; }
+.nearby-meta { color: #888; }
+.nearby-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+              background: #8e44ad; border: 1px solid #fff; margin-right: 5px; vertical-align: middle; }

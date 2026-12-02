@@ -92,13 +92,14 @@ async function loadNextPlant() {
             "<p>No unreviewed plants remain in this round's queue.</p>";
         document.getElementById("verdict-panel").classList.add("hidden");
         ReviewMap.clearAll();
+        document.getElementById("nearby-plants").innerHTML = "";
         resetDock();
         return;
     }
 
     currentPlant = data.plant;
     currentCandidates = data.candidates;
-    renderPlant(data.plant, data.candidates, data.reported_geometry, data.reported_context);
+    renderPlant(data.plant, data.candidates, data.reported_geometry, data.reported_context, data.nearby);
     highlightCurrentInNav(data.plant.cwns_id);
 }
 
@@ -109,7 +110,7 @@ async function loadPlantById(cwnsId) {
     const data = await res.json();
     currentPlant = data.plant;
     currentCandidates = data.candidates;
-    renderPlant(data.plant, data.candidates, data.reported_geometry, data.reported_context);
+    renderPlant(data.plant, data.candidates, data.reported_geometry, data.reported_context, data.nearby);
     highlightCurrentInNav(data.plant.cwns_id);
 }
 
@@ -183,7 +184,7 @@ function highlightCurrentInNav(cwnsId) {
     });
 }
 
-function renderPlant(plant, candidates, reportedGeometry, reportedContext) {
+function renderPlant(plant, candidates, reportedGeometry, reportedContext, nearby = []) {
     document.getElementById("plant-cwns-id").textContent =
         plant.facility_name ? `${plant.facility_name} (CWNS ${plant.cwns_id})` : `CWNS ${plant.cwns_id}`;
     document.getElementById("plant-meta").innerHTML = `
@@ -215,11 +216,34 @@ function renderPlant(plant, candidates, reportedGeometry, reportedContext) {
         renderConfirmReportedTask(taskPanel);
     }
 
+    ReviewMap.setNearby(nearby);
+    renderNearbyList(nearby);
     ReviewMap.fitToAllLayers();
     renderVerdictButtons(plant.review_task, candidates.length > 0);
     reportClientError("rendered", `rows=${document.querySelectorAll(".candidate-row").length} ` +
         `outlines=${candidates.filter(c => c.geometry).length}/${candidates.length} ` +
         `reported_outline=${reportedGeometry ? "yes" : "no"}`);
+}
+
+// Other treatment plants within 5 km (backend/nearby.py): name, distance and
+// population, nearest first. Click one to pan the map to it. Identity only,
+// nothing from the models.
+function renderNearbyList(nearby) {
+    const el = document.getElementById("nearby-plants");
+    if (!nearby || nearby.length === 0) {
+        el.innerHTML = `<div class="nearby-none">No other treatment plants within 5 km.</div>`;
+        return;
+    }
+    const esc = ReviewMap.esc;
+    el.innerHTML = `<div class="nearby-head">Other treatment plants within 5 km: ${nearby.length}</div>` +
+        nearby.map(p => {
+            const pop = p.pop_served != null ? Math.round(p.pop_served).toLocaleString() : "?";
+            return `<div class="nearby-item" data-cwns-id="${esc(p.CWNS_ID)}" title="CWNS ${esc(p.CWNS_ID)}">` +
+                   `<span class="nearby-dot"></span>${esc(p.name) || "CWNS " + esc(p.CWNS_ID)}` +
+                   ` <span class="nearby-meta">${(p.distance_m / 1000).toFixed(1)} km &middot; pop ${pop}</span></div>`;
+        }).join("");
+    el.querySelectorAll(".nearby-item").forEach(item =>
+        item.addEventListener("click", () => ReviewMap.showNearby(item.dataset.cwnsId)));
 }
 
 function renderDock(plant) {

@@ -11,7 +11,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 
 import config as C
-from backend import db, parcels, facilities
+from backend import db, parcels, facilities, nearby
 
 router = APIRouter()
 
@@ -88,6 +88,9 @@ def _load_plant_with_context(plant: dict, candidates: list[dict]) -> dict:
         "candidates": candidates,
         "reported_geometry": reported_geometry,
         "reported_context": reported_context,
+        # other treatment plants within nearby.RADIUS_M -- identity and
+        # location only, nothing from the models (audit plants stay blind)
+        "nearby": nearby.nearby_for(plant),
     }
 
 @router.get("/rounds")

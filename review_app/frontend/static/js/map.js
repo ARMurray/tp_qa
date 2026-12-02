@@ -13,6 +13,10 @@ const ReviewMap = (() => {
     let truthMarker = null;
     let captureMode = false;
     let onTruthCaptured = null;     // callback(lat, lng)
+    // Other CWNS treatment plants near this one (backend/nearby.py). One
+    // group for the whole session so the layer switch remembers on/off.
+    let nearbyLayer = null;
+    let nearbyById = {};
 
     const CANDIDATE_COLORS = ["#e74c3c", "#e67e22", "#f1c40f", "#2ecc71", "#3498db"];
     // rank 1 = red (most confident guess -- draw attention first), fading
@@ -29,6 +33,10 @@ const ReviewMap = (() => {
             }
         ).addTo(map);
 
+        nearbyLayer = L.layerGroup().addTo(map);
+        L.control.layers(null, { "Other treatment plants (5 km)": nearbyLayer },
+                         { collapsed: false, position: "topright" }).addTo(map);
+
         map.on("click", (e) => {
             if (!captureMode) return;
             setTruthMarker(e.latlng.lat, e.latlng.lng);
@@ -43,6 +51,44 @@ const ReviewMap = (() => {
         candidateLayers.forEach(c => map.removeLayer(c.layerGroup));
         candidateLayers = [];
         clearTruthMarker();
+        if (nearbyLayer) nearbyLayer.clearLayers();
+        nearbyById = {};
+    }
+
+    function esc(v) {
+        return String(v ?? "").replace(/[&<>"']/g, ch =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+    }
+
+    // Identity and location only -- nothing from the models, so audit plants
+    // stay blind. Not included in fitToAllLayers: the map still frames the
+    // plant and its candidates.
+    function nearbyPopup(p) {
+        const pop = p.pop_served != null ? Math.round(p.pop_served).toLocaleString() : "unknown";
+        return `<b>${esc(p.name) || "(no name)"}</b><br>CWNS ${esc(p.CWNS_ID)}` +
+               `${p.city ? ` &middot; ${esc(p.city)}` : ""}<br>Population served: ${pop}` +
+               `<br>${(p.distance_m / 1000).toFixed(1)} km from this plant's reported point` +
+               `<br><i>Location: ${esc(p.location)}</i>`;
+    }
+
+    function setNearby(plants) {
+        nearbyLayer.clearLayers();
+        nearbyById = {};
+        (plants || []).forEach(p => {
+            const m = L.circleMarker([p.lat, p.lon], {
+                radius: 8, color: "#ffffff", weight: 2, fillColor: "#8e44ad", fillOpacity: 0.9,
+            }).bindPopup(nearbyPopup(p)).bindTooltip(esc(p.name) || `CWNS ${esc(p.CWNS_ID)}`);
+            nearbyLayer.addLayer(m);
+            nearbyById[p.CWNS_ID] = m;
+        });
+    }
+
+    function showNearby(cwnsId) {
+        const m = nearbyById[cwnsId];
+        if (!m) return;
+        if (!map.hasLayer(nearbyLayer)) nearbyLayer.addTo(map);
+        map.setView(m.getLatLng(), Math.max(map.getZoom(), 15));
+        m.openPopup();
     }
 
     function geojsonToLatLngBounds(geometry) {
@@ -145,6 +191,6 @@ const ReviewMap = (() => {
 
     return {
         init, clearAll, addReportedPoint, addCandidate, fitToAllLayers,
-        setCaptureMode, clearTruthMarker,
+        setCaptureMode, clearTruthMarker, setNearby, showNearby, esc,
     };
 })();
