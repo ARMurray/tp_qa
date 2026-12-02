@@ -62,6 +62,10 @@ def main():
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT)
     ap.add_argument("--parcels", type=Path, default=PARCELS_DEFAULT)
     ap.add_argument("--readonly", action="store_true", help="a copy that saves no verdicts")
+    ap.add_argument("--connect-python", default=None, metavar="X.Y",
+                    help="Connect's Python when it differs from this one (e.g. 3.14): writes .python-version "
+                         "for rsconnect and loosens the pins to >= the version here, < its next major, so "
+                         "Connect installs releases built for its Python")
     a = ap.parse_args()
     if build_data.BUNDLE_DIR:
         raise SystemExit("Run this from the repo's viewer/, not from a staged bundle.")
@@ -114,23 +118,34 @@ def main():
         con.close()
     (a.out / "data" / "locks.json").write_text(json.dumps(locks), encoding="utf-8")
 
+    def pin(name, version):
+        """Exact pin for the Python here; with --connect-python, >= this version and < its next major
+        (a release this old may have no wheels for a newer Python)."""
+        if not a.connect_python:
+            return f"{name}=={version}"
+        major = int(version.split(".")[0])
+        return f"{name}>={version},<{major + 1}"
+
     reqs = []
     for p in PACKAGES:
         try:
-            reqs.append(f"{p}=={metadata.version(p)}")
+            reqs.append(pin(p, metadata.version(p)))
         except metadata.PackageNotFoundError:
             raise SystemExit(f"{p} is not installed here; install it so the bundle can pin its version")
     if not a.readonly:              # PostgreSQL driver: pinned when installed here, else a floor
         try:
-            reqs.append(f"psycopg[binary]=={metadata.version('psycopg')}")
+            reqs.append(pin("psycopg[binary]", metadata.version("psycopg")))
         except metadata.PackageNotFoundError:
-            reqs.append("psycopg[binary]>=3.1")
+            reqs.append("psycopg[binary]>=3.2")
     (a.out / "requirements.txt").write_text("\n".join(reqs) + "\n", encoding="utf-8")
+    if a.connect_python:
+        (a.out / ".python-version").write_text(a.connect_python + "\n", encoding="utf-8")
 
     size = sum(f.stat().st_size for f in a.out.rglob("*") if f.is_file())
     print(f"staged {a.out}  ({size / 1e6:,.0f} MB)")
     print(json.dumps(meta, indent=2))
-    print(f"review logs: {len(logs)}; locked plants: {len(locks)}; Python here: {sys.version.split()[0]}")
+    print(f"review logs: {len(logs)}; locked plants: {len(locks)}; Python here: {sys.version.split()[0]}"
+          + (f"; for Connect: Python {a.connect_python} (.python-version, loosened pins)" if a.connect_python else ""))
     if not a.readonly:
         print("\nOn the Connect content (Vars panel) set VIEWER_DB_URL =\n"
               "  postgresql://<user>:<password>@<host>:5432/<db>?sslmode=require\n"
