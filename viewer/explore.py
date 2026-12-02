@@ -19,6 +19,13 @@ DATA, and where each piece lives
         Results are cached in memory per (state, cell) and per parcel, so
         panning back is instant. A state's files are scanned per query, so
         the first view in a state can take a few seconds.
+    Parcels, deployed (2026-12-02)
+        A bundle staged by deploy/stage_bundle.py has no Regrid mirror. It
+        carries viewer_parcels.parquet instead (deploy/build_parcel_bundle.py):
+        every parcel the models scored, plus each plant's reported, moved-to
+        and site parcels -- one ready-made GeoJSON feature per row with its
+        bounding box. BundledParcels answers the same two questions from it,
+        so the window layer shows only those parcels.
 
 Nothing here writes anything.
 """
@@ -33,7 +40,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from build_data import REPO, SHARE  # one place decides output/ vs output_multi/
+from build_data import REPO, SHARE, PARCELS_BUNDLE  # one place decides output/ vs output_multi/ vs bundle
 CANDS_PARQUET = Path(os.environ.get("VIEWER_CANDIDATES", SHARE / "viewer_candidates.parquet"))
 OBJECTS_PARQUET = Path(os.environ.get("VIEWER_OBJECTS", SHARE / "viewer_objects.parquet"))
 
@@ -289,6 +296,66 @@ class Parcels:
         self._by_uuid[f["properties"]["ll_uuid"]] = f
         while len(self._by_uuid) > 200000:
             self._by_uuid.popitem(last=False)
+
+
+class BundledParcels:
+    """Parcels from viewer_parcels.parquet (columns ll_uuid, state, xmin, ymin,
+    xmax, ymax, feature). Read with DuckDB per request; nothing held in memory
+    beyond a small cache."""
+
+    COLS = ["ll_uuid", "state", "xmin", "ymin", "xmax", "ymax", "feature"]
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._con = None
+        self._lock = threading.Lock()
+        self._by_uuid: OrderedDict = OrderedDict()
+
+    def _q(self, sql: str, params=None) -> pd.DataFrame:
+        with self._lock:
+            if self._con is None:
+                import duckdb
+                self._con = duckdb.connect()
+            return self._con.execute(sql, params or []).df()
+
+    def _src(self) -> str:
+        return f"read_parquet('{self.path.as_posix()}')"
+
+    def by_uuids(self, state: str, uuids: list[str]) -> list[dict]:
+        want = [u for u in dict.fromkeys(uuids) if u]
+        have = {u: self._by_uuid[u] for u in want if u in self._by_uuid}
+        need = [u for u in want if u not in have]
+        if need:
+            marks = ",".join("?" * len(need))
+            df = self._q(f"SELECT ll_uuid, feature FROM {self._src()} WHERE ll_uuid IN ({marks})", need)
+            for r in df.itertuples(index=False):
+                f = json.loads(r.feature)
+                have[r.ll_uuid] = f
+                self._by_uuid[r.ll_uuid] = f
+                while len(self._by_uuid) > 50000:
+                    self._by_uuid.popitem(last=False)
+        return [have[u] for u in want if u in have]
+
+    def in_view(self, states: list[str], w, s, e, n) -> dict:
+        width_km = (e - w) * 111.32 * math.cos(math.radians((s + n) / 2))
+        height_km = (n - s) * 110.57
+        if width_km > MAX_VIEW_KM or height_km > MAX_VIEW_KM:
+            return {"features": [], "too_big": True}
+        df = self._q(f"SELECT feature FROM {self._src()} "
+                     f"WHERE xmax >= ? AND xmin <= ? AND ymax >= ? AND ymin <= ? LIMIT ?",
+                     [w, e, s, n, MAX_VIEW_PARCELS + 1])
+        feats = [json.loads(x) for x in df["feature"]]
+        truncated = len(feats) > MAX_VIEW_PARCELS
+        return {"features": feats[:MAX_VIEW_PARCELS], "too_big": False, "truncated": truncated, "skipped": []}
+
+
+def make_parcels():
+    """The bundled store when a bundle (or VIEWER_PARCELS) provides one, else the live mirror."""
+    if PARCELS_BUNDLE is not None:
+        if not Path(PARCELS_BUNDLE).exists():
+            raise SystemExit(f"parcel bundle not found: {PARCELS_BUNDLE}")
+        return BundledParcels(PARCELS_BUNDLE)
+    return Parcels()
 
 
 def _round_coords(geom: dict, nd: int = 6) -> dict:

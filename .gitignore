@@ -97,3 +97,6 @@ Untitled*.ipynb
 # cached ICIS feature pull from diag_icis_npdes.R (large)
 **/icis_npdes/diagnostics/cache_*.rds
 review_app/data/agol/
+
+# Deployed-viewer bundles (viewer/deploy/stage_bundle.py): rebuilt from the repo each time
+viewer/deploy/build/

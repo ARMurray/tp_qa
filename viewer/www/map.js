@@ -5,9 +5,9 @@
 
 const { DeckGL, TileLayer, BitmapLayer, ScatterplotLayer, LineLayer, GeoJsonLayer, TextLayer, FlyToInterpolator } = deck;
 
-const DATA_URL = "/data/plants.json";
-const SITES_URL = "/data/sites.geojson";
-const DETECTIONS_URL = "/data/detections.json";
+const DATA_URL = "data/plants.json";
+const SITES_URL = "data/sites.geojson";
+const DETECTIONS_URL = "data/detections.json";
 const SITES_MIN_ZOOM = 11;       // parcel outlines of each plant's final site
 const DETECTIONS_MIN_ZOOM = 13;  // detected objects
 const PARCELS_MIN_ZOOM = 14;     // every parcel in view, live from the local Regrid mirror
@@ -136,6 +136,8 @@ let viewObjects = [];
 let viewSeq = 0;
 // Verify / correct (writes the review app's app.db as round 900; see viewer/verdicts.py)
 let VSTATUS = {};               // cwns_id -> app.db row (viewer verdicts and locked rounds)
+let READONLY = false;
+let PARCELS_BUNDLED = false;    // parcels from the deployed bundle, not the Regrid mirror           // deployed copy (app.py / build_data.READONLY): show, never save
 let VIEWER_ROUND = 900;
 let pending = null;             // { verdict, parcel, sites: [], lat, lon }
 let pickMode = false;
@@ -620,7 +622,7 @@ async function loadCandidates(p) {
   const box = () => $("cand-box");
   let data;
   try {
-    const r = await fetch(`/api/plant/${encodeURIComponent(p.id)}/candidates`);
+    const r = await fetch(`api/plant/${encodeURIComponent(p.id)}/candidates`);
     data = await r.json();
   } catch (err) {
     if (box()) box().innerHTML = `<div class="cand-note">could not load candidates: ${esc(err.message)}</div>`;
@@ -638,7 +640,7 @@ async function loadCandidates(p) {
   }
   statusEl.textContent = `loading ${ids.length} parcel outline(s)…`;
   try {
-    const r = await fetch(`/api/parcels?state=${encodeURIComponent(p.state)}&ids=${ids.map(encodeURIComponent).join(",")}`);
+    const r = await fetch(`api/parcels?state=${encodeURIComponent(p.state)}&ids=${ids.map(encodeURIComponent).join(",")}`);
     const fc = await r.json();
     if (!selected || selected.id !== p.id) return;
     if (fc.error) throw new Error(fc.error);
@@ -669,7 +671,7 @@ function renderCandTable(p, loaded) {
       : p.status === "not_assessed" ? "the plant is outside model scope"
       : p.status && p.status.startsWith("verified") ? "a reviewer settled this plant"
       : "the plant was not flagged, or no parcel survived the candidate search";
-    box.innerHTML = `<div class="cand-note">No candidates were scored: ${esc(why)}. Turn on <b>All parcels</b> to inspect the area.</div>`;
+    box.innerHTML = `<div class="cand-note">No candidates were scored: ${esc(why)}. ${PARCELS_BUNDLED ? "Turn on the imagery to inspect the area." : "Turn on <b>All parcels</b> to inspect the area."}</div>`;
     return;
   }
   const cut = CUTOFF;
@@ -814,7 +816,7 @@ async function fetchViewData() {
   const jobs = [];
   if (showParcels && viewState.zoom >= PARCELS_MIN_ZOOM) {
     statusEl.textContent = "loading parcels in view…";
-    jobs.push(fetch(`/api/parcels_in_view?${q}`).then((r) => r.json()).then((fc) => {
+    jobs.push(fetch(`api/parcels_in_view?${q}`).then((r) => r.json()).then((fc) => {
       if (seq !== viewSeq) return;
       if (fc.error) { statusEl.textContent = fc.error; return; }
       viewParcels = fc;
@@ -823,7 +825,7 @@ async function fetchViewData() {
     }).catch((err) => { statusEl.textContent = `parcels unavailable: ${err.message}`; }));
   }
   if (showAllObj && viewState.zoom >= ALLOBJ_MIN_ZOOM) {
-    jobs.push(fetch(`/api/objects?${q}`).then((r) => r.json()).then((d) => {
+    jobs.push(fetch(`api/objects?${q}`).then((r) => r.json()).then((d) => {
       if (seq === viewSeq && Array.isArray(d)) viewObjects = d;
     }).catch(() => {}));
   }
@@ -840,6 +842,7 @@ const VERDICT_LABELS = {
 };
 
 function canVerify(p) {
+  if (READONLY) return false;
   const v = VSTATUS[p.id];
   return !(v && v.locked);
 }
@@ -887,6 +890,10 @@ function renderVerify() {
   const box = $("verify-box");
   if (!box || !selected) return;
   const p = selected;
+  if (READONLY) {
+    box.innerHTML = `<div class="cand-note">Read-only copy. To report a wrong location, contact the project team with the CWNS ID.</div>`;
+    return;
+  }
   const v = VSTATUS[p.id];
   if (v && v.locked) {
     box.innerHTML = `<div class="cand-note">In review round ${v.review_round}` +
@@ -935,7 +942,7 @@ async function saveVerdict() {
   const p = selected;
   const body = { cwns_id: p.id, verdict: pending.verdict, parcel: pending.parcel || null,
     site_parcels: pending.sites || [], lat: pending.lat ?? null, lon: pending.lon ?? null, notes: pending.notes || "" };
-  const r = await fetch("/api/verdict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch("api/verdict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = await r.json();
   if (!r.ok) {
     statusEl.textContent = `not saved: ${d.error || r.status}`;
@@ -967,7 +974,7 @@ function replacePlant(np) {
 async function undoVerdict() {
   const p = selected;
   if (!confirm("Remove this viewer verdict? (Only undoes it in app.db; if close_round already ran, the master keeps it.)")) return;
-  const r = await fetch("/api/verdict/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwns_id: p.id }) });
+  const r = await fetch("api/verdict/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwns_id: p.id }) });
   const d = await r.json().catch(() => ({}));
   delete VSTATUS[p.id];
   replacePlant(d.plant);
@@ -975,11 +982,12 @@ async function undoVerdict() {
 
 async function loadVerdictStatus() {
   try {
-    const r = await fetch("/api/verdicts");
+    const r = await fetch("api/verdicts");
     const d = await r.json();
     if (d.error) { console.warn(d.error); return; }
     VSTATUS = d.plants || {};
     VIEWER_ROUND = d.round || VIEWER_ROUND;
+    READONLY = !!d.readonly;
     if (selected) renderVerify();
   } catch (err) {
     console.warn("verdict status not loaded", err);
@@ -1277,6 +1285,13 @@ async function main() {
 
   loadVerdictStatus();
   setupPick();
+  fetch("api/meta").then((r) => r.json()).then((m) => {
+    if (m.parcels !== "bundled") return;
+    PARCELS_BUNDLED = true;
+    const lab = $("show-parcels").parentElement;
+    lab.lastChild.textContent = " Candidate parcels (zoom 14+)";
+    lab.title = "This copy carries only the parcels the models scored, plus each plant's reported and moved-to parcel.";
+  }).catch(() => {});
 
   // Sites and detections are secondary: load them after the plants are up.
   Promise.all([

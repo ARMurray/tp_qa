@@ -37,9 +37,27 @@ SEED_MODE = os.environ.get("TPQA_SEED_MODE", "multi")
 if SEED_MODE not in ("multi", "cwns_only"):
     raise ValueError(f"TPQA_SEED_MODE must be 'multi' or 'cwns_only', got {SEED_MODE!r}")
 SHARE = REPO / "correction" / "diagnostics" / ("output_multi" if SEED_MODE == "multi" else "output")
-OUTPUT_PARQUET = Path(os.environ.get("VIEWER_OUTPUT", SHARE / "cwns_corrected_locations.parquet"))
 MASTER_GPKG = REPO / "correction" / "data" / "training" / "Updates.gpkg"
 REVIEW_DIR = REPO / "review_app" / "data" / "outgoing"
+
+# DEPLOYED BUNDLE (2026-12-02, Posit Connect). deploy/stage_bundle.py copies
+# the app and every file it reads into one folder, the data under data/ with a
+# bundle.json. When that file is next to the app (or VIEWER_DATA_DIR points at
+# such a folder), every path below comes from the bundle instead of the repo,
+# parcels come from the bundled viewer_parcels.parquet instead of the Regrid
+# mirror, and bundle.json's "readonly" turns verify / correct off.
+APP_DIR = Path(__file__).resolve().parent
+_bundle = Path(os.environ["VIEWER_DATA_DIR"]) if os.environ.get("VIEWER_DATA_DIR") else APP_DIR / "data"
+BUNDLE_DIR = _bundle if (_bundle / "bundle.json").exists() else None
+BUNDLE = json.loads((BUNDLE_DIR / "bundle.json").read_text(encoding="utf-8")) if BUNDLE_DIR else {}
+if BUNDLE_DIR:
+    SHARE = BUNDLE_DIR
+    MASTER_GPKG = BUNDLE_DIR / "Updates.gpkg"
+    REVIEW_DIR = BUNDLE_DIR / "review_logs"
+PARCELS_BUNDLE = (BUNDLE_DIR / "viewer_parcels.parquet") if BUNDLE_DIR else \
+    (Path(os.environ["VIEWER_PARCELS"]) if os.environ.get("VIEWER_PARCELS") else None)
+READONLY = os.environ.get("VIEWER_READONLY", "").lower() in ("1", "true", "yes") or bool(BUNDLE.get("readonly"))
+OUTPUT_PARQUET = Path(os.environ.get("VIEWER_OUTPUT", SHARE / "cwns_corrected_locations.parquet"))
 MASTER_LAYER_RE = r"^CWNS_Locations_(\d{8})(_v\d+)?$"
 
 # Draw order: first is drawn first (bottom). Status the eye should find --
@@ -103,7 +121,7 @@ def haversine_m(lat1, lon1, lat2, lon2):
 def app_db_population() -> dict:
     import sqlite3
     db = REPO / "review_app" / "data" / "app.db"
-    if not db.exists():
+    if BUNDLE_DIR or not db.exists():
         return {}
     try:
         con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)

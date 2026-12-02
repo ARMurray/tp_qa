@@ -142,3 +142,47 @@ viewer at another app.db for testing.
 
 Population served is shown for every plant: from 13's output (written since
 2026-10-05), else from app.db for plants that were ever queued.
+
+## Deployed read-only copy: Posit Connect (2026-12-02)
+
+A copy for other EPA users runs on the DMAP Posit Connect server. It shows
+everything above except **verify / correct** (read-only: no app.db, nothing
+saved, `/api/reload` refused). It carries its own data, so it needs no Regrid
+mirror, warehouse database or S3:
+
+- **Parcels:** only the ~140k the viewer draws for some plant (every scored
+  candidate, each plant's reported, CWNS-point, moved-to, re-rank #1 and site
+  parcels, reviewer-chosen parcels, parcels under detected objects), in
+  `viewer_parcels.parquet`. The window layer becomes **Candidate parcels
+  (zoom 14+)**. Full parcels and shared verdicts wait for a schema in the
+  warehouse PostGIS database.
+- **Everything else:** 13's output, the master and the review logs, copied
+  into the bundle's `data/`.
+
+Rebuild after every new 13 output. On the work computer (it has the mirror),
+from `viewer/`:
+
+```
+python deploy/build_parcel_bundle.py      # deploy/build/viewer_parcels.parquet (a few minutes)
+python deploy/stage_bundle.py             # deploy/build/connect_bundle/
+```
+
+Try the staged copy locally (`python app.py --port 8060` from
+`deploy/build/connect_bundle/`), then deploy with rsconnect-python
+(`pip install rsconnect-python`; once per computer, `rsconnect add --server
+<Connect URL> --name epa --api-key <key from Connect>`):
+
+```
+rsconnect deploy fastapi --entrypoint app:app --title "CWNS Treatment Plant Locations" -n epa deploy/build/connect_bundle
+```
+
+`fastapi` is rsconnect's mode for any ASGI app (the viewer is Starlette).
+Redeploying the same folder from the same computer updates the same content
+item. Who can open it is set in Connect's access panel.
+
+How it works: `build_data.py` looks for `data/bundle.json` next to the app
+(or a folder named by `VIEWER_DATA_DIR`). When present, every path comes from
+that folder, parcels come from `explore.BundledParcels`, and
+`"readonly": true` switches saving off. `VIEWER_READONLY=1` does the last part
+alone. All URLs in `www/` are relative, so the app works under Connect's
+`/content/<id>/` prefix. `deploy/build/` is gitignored.

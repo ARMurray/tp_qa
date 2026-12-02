@@ -18,6 +18,11 @@ hit /api/reload.
 
 Requires: starlette, uvicorn, pandas, pyarrow, geopandas (all already in
 the review app's environment).
+
+READ-ONLY / DEPLOYED (2026-12-02): in a bundle staged by
+deploy/stage_bundle.py (Posit Connect), or with VIEWER_READONLY=1, the viewer
+shows everything but writes nothing: no verify / correct, no app.db, no
+/api/reload. Parcels then come from the bundled file (explore.Parcels).
 """
 import argparse
 import json
@@ -51,7 +56,7 @@ _by_id: dict = {}
 _base: dict = {}            # plant records as the 13 output has them, before pending verdicts
 _data: dict = {}
 SCORED = explore.Scored()
-PARCELS = explore.Parcels()
+PARCELS = explore.make_parcels()
 
 
 def _point_of_parcel(state, uuid):
@@ -75,7 +80,7 @@ def _refresh_pending() -> None:
     """Overlay saved verdicts the map's data does not reflect yet (pending.py), re-serialize."""
     global _payload, _meta, _by_id
     try:
-        saved = verdicts.status()
+        saved = {} if build_data.READONLY else verdicts.status()
     except Exception as e:
         print(f"[viewer] app.db unreadable, no pending verdicts shown: {e}")
         saved = {}
@@ -107,6 +112,8 @@ def load() -> None:
         ps = [p for p in d["plants"] if p["lat"] is not None]
         _plant_xy = (np.array([p["state"] or "" for p in ps]),
                      np.array([p["lon"] for p in ps]), np.array([p["lat"] for p in ps]))
+    _meta["readonly"] = build_data.READONLY
+    _meta["parcels"] = "bundled" if build_data.PARCELS_BUNDLE else "mirror"
     _refresh_pending()
     SCORED.load()
     _meta["explore"] = SCORED.source
@@ -215,7 +222,13 @@ async def objects_in_view(request):
     return JSONResponse(SCORED.objects_in(w, s, e, n))
 
 
+def _refused():
+    return JSONResponse({"error": "read-only copy of the viewer: verdicts are not saved here"}, status_code=403)
+
+
 async def verdict_status(request):
+    if build_data.READONLY:
+        return JSONResponse({"round": verdicts.VIEWER_ROUND, "plants": {}, "readonly": True})
     try:
         st = await run_in_threadpool(verdicts.status)
     except Exception as e:
@@ -224,6 +237,8 @@ async def verdict_status(request):
 
 
 async def verdict_save(request):
+    if build_data.READONLY:
+        return _refused()
     payload = await request.json()
     pid = str(payload.get("cwns_id") or "")
     plant = _base.get(pid)          # the model's record, not a pending overlay of an earlier verdict
@@ -238,6 +253,8 @@ async def verdict_save(request):
 
 
 async def verdict_undo(request):
+    if build_data.READONLY:
+        return _refused()
     payload = await request.json()
     pid = str(payload.get("cwns_id") or "")
     ok = await run_in_threadpool(verdicts.undo, pid)
@@ -251,6 +268,8 @@ async def meta(request):
 
 
 async def reload(request):
+    if build_data.READONLY:
+        return _refused()
     load()
     return JSONResponse({"status": "reloaded", **_meta})
 
