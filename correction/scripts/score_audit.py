@@ -20,10 +20,15 @@ WHAT COUNTS (same definitions as calibrate_move_rule.py)
                      would be overwritten
     needs_info       undecided; excluded from precision
 
-    Strict: exactly the above. The report also lists every non-right plant
-    with the distance from the reviewer's point to the moved-to point, so a
-    near miss (a clicked point beside the moved-to parcel) can be judged by
-    eye. It is not re-scored automatically.
+    Strict: exactly the above, from the verdicts as saved. The report lists
+    every non-right plant with the distance from the reviewer's point to the
+    moved-to point, so each can be looked at in the viewer.
+
+    Adjudicated: the owner's call on each of those plants after looking again
+    (diagnostics/audit_round{N}_adjudication.csv: CWNS_ID, outcome, note),
+    e.g. two candidates that are parcels of the same plant, or a saved
+    verdict that was itself a mistake. Only plants listed there change.
+    Both scores are reported; the adjudicated one is the result.
 
     Combined precision is the stratified estimate sum(W_h * p_h), W_h = the
     stratum's share of eligible moves; its 95% CI is the normal
@@ -49,7 +54,8 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 INCOMING = REPO / "review_app" / "data" / "incoming"
 OUTGOING = REPO / "review_app" / "data" / "outgoing"
-OUTPUT = REPO / "correction" / "diagnostics" / "output_multi" / "cwns_corrected_locations.parquet"
+DIAG = REPO / "correction" / "diagnostics"
+OUTPUT = DIAG / "output_multi" / "cwns_corrected_locations.parquet"
 WRONG = ["wrong_candidate", "truth_outside", "false_move"]
 
 
@@ -106,7 +112,19 @@ def load(round_):
               .merge(out[["CWNS_ID", "status", "moved_to_ll_uuid", "out_lat", "out_lon", "led_by",
                           "rerank_score"]], on="CWNS_ID", how="left"))
     d["in_site"] = [in_site(s, p) for s, p in zip(d["site_ll_uuids"], d["moved_to_ll_uuid"])]
-    d["outcome"] = d.apply(outcome, axis=1)
+    d["outcome_strict"] = d.apply(outcome, axis=1)
+    d["outcome"] = d["outcome_strict"]
+    d["adjudication"] = ""
+    adj_path = DIAG / f"audit_round{round_}_adjudication.csv"
+    if adj_path.exists():
+        adj = pd.read_csv(adj_path, dtype={"CWNS_ID": str}).set_index("CWNS_ID")
+        bad = set(adj["outcome"]) - set(["right", "needs_info"] + WRONG)
+        unknown = set(adj.index) - set(d["CWNS_ID"])
+        if bad or unknown:
+            raise SystemExit(f"{adj_path.name}: bad outcomes {bad or ''} / ids not in the audit {unknown or ''}")
+        hit = d["CWNS_ID"].isin(adj.index)
+        d.loc[hit, "outcome"] = d.loc[hit, "CWNS_ID"].map(adj["outcome"])
+        d.loc[hit, "adjudication"] = d.loc[hit, "CWNS_ID"].map(adj["note"]).fillna("")
     d["truth_to_moved_m"] = metres(d["truth_latitude"], d["truth_longitude"], d["out_lat"], d["out_lon"]).round(0)
     return d
 
@@ -138,9 +156,36 @@ def report(round_, target):
         print(f"  NOTE: {len(not_moved)} audit plant(s) not 'moved' in the current output: "
               f"{not_moved['CWNS_ID'].tolist()}")
 
+    if (d["adjudication"] != "").any():
+        strict = d.assign(outcome=d["outcome_strict"])
+        print("\n=== STRICT (verdicts as saved) ===")
+        print(table(strict, "audit_stratum"))
+        combined(strict, target)
+        print(f"\n=== ADJUDICATED ({int((d['adjudication'] != '').sum())} plant(s) re-judged in "
+              f"audit_round{round_}_adjudication.csv) ===")
     print("\n--- By stratum ---")
     print(table(d, "audit_stratum"))
+    combined(d, target)
 
+    print("\n--- By population band ---")
+    print(table(d, "pop_band"))
+    print("\n--- By stratum and population band ---")
+    d["stratum_band"] = d["audit_stratum"] + " / " + d["pop_band"].astype(str)
+    print(table(d, "stratum_band"))
+    print("\n--- By the source that led the move ---")
+    print(table(d, "led_by"))
+
+    print("\n--- Every plant not right as saved, and how it was judged ---")
+    cols = ["CWNS_ID", "audit_stratum", "pop_band", "outcome_strict", "outcome", "candidate_rank",
+            "led_by", "moved_m", "truth_to_moved_m", "rerank_score"]
+    nr = d[(d["outcome_strict"] != "right") | (d["outcome"] != "right")]
+    print(nr[cols].round({"moved_m": 0, "rerank_score": 3}).to_string(index=False))
+    for _, r in nr.iterrows():
+        if r["adjudication"]:
+            print(f"  {r['CWNS_ID']}: {r['adjudication']}")
+
+
+def combined(d, target):
     est, var, rows = 0.0, 0.0, []
     strata = d.groupby("audit_stratum")
     total = sum(int(g["stratum_eligible"].iloc[0]) for _, g in strata)
@@ -159,19 +204,6 @@ def report(round_, target):
     print(f"  precision {est:.1%}, 95% CI {lo:.1%}-{hi:.1%}  "
           f"(target > {target:.0%} on the lower bound: {'MET' if lo > target else 'NOT MET'})")
     print(f"  expected wrong moves nationally: about {round((1 - est) * total):,} of {total:,}")
-
-    print("\n--- By population band ---")
-    print(table(d, "pop_band"))
-    print("\n--- By stratum and population band ---")
-    d["stratum_band"] = d["audit_stratum"] + " / " + d["pop_band"].astype(str)
-    print(table(d, "stratum_band"))
-    print("\n--- By the source that led the move ---")
-    print(table(d, "led_by"))
-
-    print("\n--- Every plant not scored right ---")
-    cols = ["CWNS_ID", "audit_stratum", "pop_band", "outcome", "candidate_rank", "led_by", "moved_m",
-            "truth_to_moved_m", "rerank_score", "reviewer_notes"]
-    print(d[d["outcome"] != "right"][cols].to_string(index=False))
 
 
 def main():

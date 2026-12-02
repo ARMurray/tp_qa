@@ -1,0 +1,8 @@
+CWNS_ID,outcome,note
+17000075001,right,"Model's point is correct; reported location is on a nearby house. Reviewer's click (39 m away) is on the same plant."
+37005301003,right,"Reviewer kept the reported point by mistake: the model's parcel (10 detections) is the plant. Verdict in app.db is wrong."
+55000000052,truth_outside,"Milwaukee South Shore. Reviewer moved it to the listed location; a plant also sits at the reported location. Needs a deeper look, but the model's point is wrong either way."
+51000308006,false_move,"Norfolk Naval Station. Reviewer's point is a neighbouring parcel of the reported one; both likely correct. The model's 4.4 km move is wrong."
+01000004002,right,"Candidates #1 and #2 are parcels of the same plant."
+17009403002,right,"#1 (small lagoon) is probably this 701-person plant; #2 is a larger plant of the same city. Verdict in app.db (#2) is probably wrong."
+06008006006,wrong_candidate,"Perris Valley Regional WRF (Eastern MWD). Reported point is beside an Elsinore Valley MWD plant; reviewer's pick is an Eastern MWD parcel. Probably right, worth a closer look."

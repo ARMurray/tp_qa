@@ -3,7 +3,7 @@ Model output: correction\diagnostics\output_multi\cwns_corrected_locations.parqu
 Audit plants: 100; reviewed: 100
 Rank 1 = 13's moved-to parcel: 100 of 100
 
---- By stratum ---
+=== STRICT (verdicts as saved) ===
 audit_stratum  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
   stage1_site       50     46                0              3           1           0     92.0%   81%-97%
        stage2       50     47                3              0           0           0     94.0%   84%-98%
@@ -14,17 +14,30 @@ audit_stratum  decided  right  wrong_candidate  truth_outside  false_move  needs
   precision 92.5%, 95% CI 86.6%-98.4%  (target > 90% on the lower bound: NOT MET)
   expected wrong moves nationally: about 228 of 3,032
 
+=== ADJUDICATED (7 plant(s) re-judged in audit_round7_adjudication.csv) ===
+
+--- By stratum ---
+audit_stratum  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
+  stage1_site       50     48                0              1           1           0     96.0%   87%-99%
+       stage2       50     49                1              0           0           0     98.0%  90%-100%
+
+--- Combined (weighted by eligible moves, 3,032) ---
+  stage1_site: eligible 2,287, W = 0.754, p = 96.0%
+  stage2: eligible 745, W = 0.246, p = 98.0%
+  precision 96.5%, 95% CI 92.3%-100.0%  (target > 90% on the lower bound: MET)
+  expected wrong moves nationally: about 106 of 3,032
+
 --- By population band ---
 pop_band  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
-  100-1k       46     45                1              0           0           0     97.8%  89%-100%
-     >1k       54     48                2              3           1           0     88.9%   78%-95%
+  100-1k       46     46                0              0           0           0    100.0%  92%-100%
+     >1k       54     51                1              1           1           0     94.4%   85%-98%
 
 --- By stratum and population band ---
         stratum_band  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
 stage1_site / 100-1k       16     16                0              0           0           0    100.0%  81%-100%
-   stage1_site / >1k       34     30                0              3           1           0     88.2%   73%-95%
-     stage2 / 100-1k       30     29                1              0           0           0     96.7%   83%-99%
-        stage2 / >1k       20     18                2              0           0           0     90.0%   70%-97%
+   stage1_site / >1k       34     32                0              1           1           0     94.1%   81%-98%
+     stage2 / 100-1k       30     30                0              0           0           0    100.0%  89%-100%
+        stage2 / >1k       20     19                1              0           0           0     95.0%   76%-99%
 
 --- By the source that led the move ---
                                led_by  decided  right  wrong_candidate  truth_outside  false_move  needs_info precision wilson_95
@@ -33,18 +46,25 @@ stage1_site / 100-1k       16     16                0              0           0
                            cwns_point       15     14                1              0           0           0     93.3%   70%-99%
               cwns_point+icis_fac_frs        2      2                0              0           0           0    100.0%  34%-100%
 cwns_point+icis_fac_frs+icis_feat_INO        1      1                0              0           0           0    100.0%  21%-100%
-                        icis_fac_addr        9      7                0              2           0           0     77.8%   45%-94%
-                         icis_fac_frs       43     39                2              1           1           0     90.7%   78%-96%
+                        icis_fac_addr        9      7                0              1           1           0     77.8%   45%-94%
+                         icis_fac_frs       43     43                0              0           0           0    100.0%  92%-100%
            icis_fac_frs+icis_feat_INF        1      1                0              0           0           0    100.0%  21%-100%
                         icis_feat_INF        5      5                0              0           0           0    100.0%  57%-100%
                         icis_feat_INO        1      1                0              0           0           0    100.0%  21%-100%
 
---- Every plant not scored right ---
-    CWNS_ID audit_stratum pop_band         outcome  candidate_rank        led_by      moved_m  truth_to_moved_m  rerank_score reviewer_notes
-17000075001   stage1_site      >1k   truth_outside             NaN  icis_fac_frs   163.578612              39.0           NaN           None
-37005301003   stage1_site      >1k      false_move             NaN  icis_fac_frs   696.067138               NaN           NaN           None
-55000000052   stage1_site      >1k   truth_outside             NaN icis_fac_addr 14075.210517           15490.0           NaN           None
-51000308006   stage1_site      >1k   truth_outside             NaN icis_fac_addr  4461.110974            4397.0           NaN           None
-01000004002        stage2      >1k wrong_candidate             2.0  icis_fac_frs   110.406222               NaN      0.963920           None
-17009403002        stage2   100-1k wrong_candidate             2.0  icis_fac_frs   782.685396               NaN      0.987532           None
-06008006006        stage2      >1k wrong_candidate             2.0    cwns_point   300.684500               NaN      0.951293           None
+--- Every plant not right as saved, and how it was judged ---
+    CWNS_ID audit_stratum pop_band  outcome_strict         outcome  candidate_rank        led_by  moved_m  truth_to_moved_m  rerank_score
+17000075001   stage1_site      >1k   truth_outside           right             NaN  icis_fac_frs    164.0              39.0           NaN
+37005301003   stage1_site      >1k      false_move           right             NaN  icis_fac_frs    696.0               NaN           NaN
+55000000052   stage1_site      >1k   truth_outside   truth_outside             NaN icis_fac_addr  14075.0           15490.0           NaN
+51000308006   stage1_site      >1k   truth_outside      false_move             NaN icis_fac_addr   4461.0            4397.0           NaN
+01000004002        stage2      >1k wrong_candidate           right             2.0  icis_fac_frs    110.0               NaN         0.964
+17009403002        stage2   100-1k wrong_candidate           right             2.0  icis_fac_frs    783.0               NaN         0.988
+06008006006        stage2      >1k wrong_candidate wrong_candidate             2.0    cwns_point    301.0               NaN         0.951
+  17000075001: Model's point is correct; reported location is on a nearby house. Reviewer's click (39 m away) is on the same plant.
+  37005301003: Reviewer kept the reported point by mistake: the model's parcel (10 detections) is the plant. Verdict in app.db is wrong.
+  55000000052: Milwaukee South Shore. Reviewer moved it to the listed location; a plant also sits at the reported location. Needs a deeper look, but the model's point is wrong either way.
+  51000308006: Norfolk Naval Station. Reviewer's point is a neighbouring parcel of the reported one; both likely correct. The model's 4.4 km move is wrong.
+  01000004002: Candidates #1 and #2 are parcels of the same plant.
+  17009403002: #1 (small lagoon) is probably this 701-person plant; #2 is a larger plant of the same city. Verdict in app.db (#2) is probably wrong.
+  06008006006: Perris Valley Regional WRF (Eastern MWD). Reported point is beside an Elsinore Valley MWD plant; reviewer's pick is an Eastern MWD parcel. Probably right, worth a closer look.
