@@ -104,9 +104,12 @@ shown, so audit plants stay blind. `backend/nearby.py`; test:
 - Any way to review a specific plant out of the queue's own order, beyond
   `GET /api/plants/{cwns_id}` existing as a raw endpoint. No UI for it yet.
 - Undo / re-review. `POST /api/verdict` refuses a second submission for an
-  already-reviewed plant (409) rather than overwriting -- there's no admin
-  path to correct a mis-click yet. If that happens, it needs a direct SQLite
-  edit for now: `UPDATE plants SET reviewed = 0 WHERE cwns_id = '...'`.
+  already-reviewed plant (409) rather than overwriting. To correct a saved
+  verdict, reopen the plant (2026-12-02):
+  `python -m sync.reopen_plants --round N <CWNS_ID> ... --reason "..."`
+  records the old verdict in `data/outgoing/reopened_plants.csv`, clears it,
+  and the app serves the plant again; then review it and re-run
+  `close_round --round N --skip-tiles`.
 
 ## Project layout
 
