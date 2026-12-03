@@ -1,11 +1,11 @@
-# latest copy of /work/GRDVULN/tp_qa/correction/logs/export_icis_7658626.log
-# job 7658626 on r7n05, exit status 0, copied 2026-12-02 16:20:26
+# latest copy of /work/GRDVULN/tp_qa/correction/logs/export_icis_7658649.log
+# job 7658649 on r7n05, exit status 0, copied 2026-12-03 09:39:09
 #
 ==========================================
 Node:    r7n05
-Job ID:  7658626
+Job ID:  7658649
 CPUs:    2
-Started: Wed Dec  2 16:20:15 EST 2026
+Started: Thu Dec  3 09:38:58 EST 2026
 ==========================================
 Loaded module: python/3.11
 Python:  Python 3.11.13  (/work/GRDVULN/tp_qa/correction/.venv/bin/python)
@@ -46,6 +46,6 @@ stage1_score
 [0.75, 0.9)   1151   0.834
 [0.9, 1.0)    3252   0.904
 
-Written: /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_20261202.csv
+Written: /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_20261203.csv
          /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_columns.csv
-Finished: Wed Dec  2 16:20:26 EST 2026  (exit 0)
+Finished: Thu Dec  3 09:39:09 EST 2026  (exit 0)
