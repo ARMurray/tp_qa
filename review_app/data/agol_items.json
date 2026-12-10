@@ -18,5 +18,13 @@
     "source": "13 output built 2026-12-02",
     "source_sha1": "d84b16040822eb61c0f873c2fc92028732c3f428",
     "published_at": "2026-12-10T10:48:31"
+  },
+  "icis_scores": {
+    "data_item_id": "86450de40f224e54aa8c1d8726df310d",
+    "layer_item_id": "bda40dcf28114326b7ba053137911343",
+    "layer_url": "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/National_ICIS_NPDES_Treatment_Plant_Permit_Location_Scores_U_S_EPA_Internal_/FeatureServer",
+    "source": "icis_location_scores_20261210.csv (ICIS-NPDES export)",
+    "source_sha1": "7136a2a1f7aba29cfbe359eae9fafc1904c648c3",
+    "published_at": "2026-12-10T10:59:31"
   }
 }
