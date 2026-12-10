@@ -1,11 +1,11 @@
-# latest copy of /work/GRDVULN/tp_qa/correction/logs/export_icis_7658649.log
-# job 7658649 on r7n05, exit status 0, copied 2026-12-03 09:39:09
+# latest copy of /work/GRDVULN/tp_qa/correction/logs/export_icis_7664855.log
+# job 7664855 on r4n13, exit status 0, copied 2026-12-10 10:30:29
 #
 ==========================================
-Node:    r7n05
-Job ID:  7658649
+Node:    r4n13
+Job ID:  7664855
 CPUs:    2
-Started: Thu Dec  3 09:38:58 EST 2026
+Started: Thu Dec 10 10:30:18 EST 2026
 ==========================================
 Loaded module: python/3.11
 Python:  Python 3.11.13  (/work/GRDVULN/tp_qa/correction/.venv/bin/python)
@@ -17,35 +17,35 @@ ICIS permits /work/GRDVULN/tp_qa/correction/data/icis_npdes/icis_npdes_permits.c
 
 12,640 permits (168 linked to more than one treatment plant; one row each)
 permits with influent / internal-outfall points: 2,972 (3,262 points)
-scored: 12,006 (95.0%)
+scored: 12,007 (95.0%)
   no score:    334  plant outside the model's scope (population 100 or less, or unknown)
-  no score:    121  plant not scored
+  no score:    120  plant not scored
   no score:     96  plant outside the model's scope (no aerial imagery for the state)
   no score:     83  no land parcel within 100 m of the point
 score quantiles: {0.1: 0.011, 0.25: 0.125, 0.5: 0.805, 0.75: 0.977, 0.9: 0.998}
-correction_made: N 6,891, (no confirmed location) 3,456, Y 2,293
-confirmed_by: model 6,564, (none) 3,456, reviewer 2,620
-distance to the confirmed location: median 96 m, 90th pct 789 m
-permit features more than 250 m from the confirmed location: 927 of 2,605
+correction_made: N 6,900, (no confirmed location) 3,456, Y 2,284
+confirmed_by: model 6,582, (none) 3,456, reviewer 2,602
+distance to the confirmed location: median 96 m, 90th pct 778 m
+permit features more than 250 m from the confirmed location: 924 of 2,605
 
 confirmed by reviewer: share of ICIS facility points within 250 m, by score band (reviewer plants are in the model's training data, so their scores are optimistic)
                  n  within
 stage1_score              
-[0.0, 0.25)    546   0.375
-[0.25, 0.5)     82   0.524
-[0.5, 0.75)    101   0.673
+[0.0, 0.25)    539   0.378
+[0.25, 0.5)     79   0.532
+[0.5, 0.75)     96   0.688
 [0.75, 0.9)    184   0.848
-[0.9, 1.0)    1630   0.912
+[0.9, 1.0)    1628   0.912
 
 confirmed by model: share of ICIS facility points within 250 m, by score band
                  n  within
 stage1_score              
-[0.0, 0.25)   1476   0.392
-[0.25, 0.5)    194   0.644
-[0.5, 0.75)    467   0.612
-[0.75, 0.9)   1151   0.834
-[0.9, 1.0)    3252   0.904
+[0.0, 0.25)   1479   0.393
+[0.25, 0.5)    195   0.646
+[0.5, 0.75)    470   0.613
+[0.75, 0.9)   1157   0.835
+[0.9, 1.0)    3257   0.904
 
-Written: /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_20261203.csv
+Written: /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_20261210.csv
          /work/GRDVULN/tp_qa/correction/diagnostics/exports/icis_location_scores_columns.csv
-Finished: Thu Dec  3 09:39:09 EST 2026  (exit 0)
+Finished: Thu Dec 10 10:30:29 EST 2026  (exit 0)
