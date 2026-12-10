@@ -59,7 +59,7 @@ import json
 import shutil
 import sys
 import zipfile
-from datetime import datetime
+import datetime as _dt
 from pathlib import Path
 
 import pandas as pd
@@ -200,6 +200,13 @@ def load_items() -> dict:
     return json.loads(ITEMS_JSON.read_text()) if ITEMS_JSON.exists() else {}
 
 
+def _now() -> str:
+    """Local time, to the second. Looked up through an alias: run as `python -m sync.publish_agol` in
+    ArcGIS Pro's Python, a layer overwrite rebinds the name `datetime` in __main__ to the module
+    (AttributeError: module 'datetime' has no attribute 'now', 2026-12-10)."""
+    return _dt.datetime.now().isoformat(timespec="seconds")
+
+
 def save_items(items: dict) -> None:
     ITEMS_JSON.write_text(json.dumps(items, indent=2) + "\n")
 
@@ -337,7 +344,7 @@ def main():
                 print("Building file geodatabases ...")
             zp, desc, h = build_zip(k)
             built_info[k] = {"zip": str(zp), "source": desc, "source_sha1": h,
-                             "built_at": datetime.now().isoformat(timespec="seconds")}
+                             "built_at": _now()}
             STAGE_DIR.mkdir(parents=True, exist_ok=True)
             manifest.write_text(json.dumps(built_info, indent=2))
         if not args.force and not args.build_only and items.get(k, {}).get("source_sha1") == h:
@@ -357,7 +364,7 @@ def main():
     for k, (zp, desc, h) in built.items():
         rec = publish_one(gis, k, zp, desc, items)
         items[k] = {**rec, "source": desc, "source_sha1": h,
-                    "published_at": datetime.now().isoformat(timespec="seconds")}
+                    "published_at": _now()}
         save_items(items)          # after each, so a failure on the next keeps this one's ids
     print(f"\nItem ids recorded in {ITEMS_JSON} -- commit it so every computer updates the same items.")
     print("New items are PRIVATE: share them from ArcGIS Online (Content -> the item -> Share).")
