@@ -275,8 +275,23 @@ def leftover_item_id(err: Exception) -> str | None:
     return m.group(1) if m else None
 
 
+def published_service_id(err: Exception) -> str | None:
+    """The service item id in "Item '...' has already been published to service item '<id>'", else None."""
+    m = re.search(r"already been published to service item '([0-9a-f]{32})'", str(err))
+    return m.group(1) if m else None
+
+
 def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
     from arcgis.features import FeatureLayerCollection
+
+    def overwrite(layer_item, data_item_id, rec=None) -> dict:
+        res = FeatureLayerCollection.fromitem(layer_item).manager.overwrite(str(zp))
+        if isinstance(res, dict) and not res.get("success", True):
+            raise SystemExit(f"{key}: overwrite failed: {res}")
+        apply_metadata(gis, key, layer_item, data_item_id, source_desc)
+        return {**(rec or {}), "data_item_id": data_item_id, "layer_item_id": layer_item.id,
+                "layer_url": layer_item.url}
+
     rec = items.get(key)
     if rec and rec.get("layer_item_id"):
         layer_item = gis.content.get(rec["layer_item_id"])
@@ -285,11 +300,7 @@ def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
                              f"ArcGIS Online, or this account cannot see it. If it was deleted on purpose, "
                              f"remove '{key}' from data/agol_items.json to publish it as new.")
         print(f"  {key}: overwriting {layer_item.title} ({layer_item.id}) ...")
-        res = FeatureLayerCollection.fromitem(layer_item).manager.overwrite(str(zp))
-        if isinstance(res, dict) and not res.get("success", True):
-            raise SystemExit(f"{key}: overwrite failed: {res}")
-        apply_metadata(gis, key, layer_item, rec.get("data_item_id"), source_desc)
-        return {**rec, "layer_url": layer_item.url}
+        return overwrite(layer_item, rec.get("data_item_id"), rec)
     print(f"  {key}: first publish -- uploading {zp.name} ...")
     try:
         data_item = add_item(gis, key, zp, source_desc)
@@ -297,29 +308,34 @@ def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
         existing = leftover_item_id(e)
         if not existing:
             raise
-        # An earlier first publish uploaded the zip and stopped before recording it (icis_scores,
-        # 2026-12-10: 409 CONT_0027). Reuse that upload instead of asking for it to be deleted by hand.
+        # An earlier first publish uploaded the zip (and maybe published it) and stopped before recording
+        # it (icis_scores, 2026-12-10: 409 CONT_0027). Reuse it instead of asking for it to be deleted.
         data_item = gis.content.get(existing)
         me = gis.users.me.username
         if data_item is None or data_item.type != "File Geodatabase" or data_item.owner != me:
             raise SystemExit(f"{key}: ArcGIS Online already has a file named {zp.name} (item {existing}) "
                              f"that is not this account's file geodatabase; rename or delete it there, "
                              f"then publish again.") from e
-        services = data_item.related_items("Service2Data", "forward")
+        # the layer published from a data item is its Service2Data relative in the REVERSE direction
+        services = (data_item.related_items("Service2Data", "reverse")
+                    or data_item.related_items("Service2Data", "forward"))
         if services:
             layer_item = services[0]
             print(f"  {key}: {zp.name} was uploaded and published by an earlier attempt "
                   f"({data_item.id} -> {layer_item.id}); overwriting that layer ...")
-            res = FeatureLayerCollection.fromitem(layer_item).manager.overwrite(str(zp))
-            if isinstance(res, dict) and not res.get("success", True):
-                raise SystemExit(f"{key}: overwrite failed: {res}")
-            print(f"  {key}: published {layer_item.title}\n        {layer_item.homepage}")
-            apply_metadata(gis, key, layer_item, data_item.id, source_desc)
-            return {"data_item_id": data_item.id, "layer_item_id": layer_item.id, "layer_url": layer_item.url}
+            return overwrite(layer_item, data_item.id)
         print(f"  {key}: {zp.name} was uploaded by an earlier attempt ({data_item.id}); replacing its file ...")
         if not data_item.update(data=str(zp)):
             raise SystemExit(f"{key}: could not replace the file of item {data_item.id}") from e
-    layer_item = data_item.publish()
+    try:
+        layer_item = data_item.publish()
+    except Exception as e:  # noqa: BLE001 -- already published (relationship not reported): overwrite it
+        sid = published_service_id(e)
+        layer_item = gis.content.get(sid) if sid else None
+        if layer_item is None:
+            raise
+        print(f"  {key}: {data_item.id} was already published as {layer_item.id}; overwriting that layer ...")
+        return overwrite(layer_item, data_item.id)
     print(f"  {key}: published {layer_item.title}\n        {layer_item.homepage}")
     apply_metadata(gis, key, layer_item, data_item.id, source_desc)
     return {"data_item_id": data_item.id, "layer_item_id": layer_item.id, "layer_url": layer_item.url}
