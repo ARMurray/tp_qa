@@ -17,10 +17,12 @@ reviewer, or decided by the model at high confidence (moved at >= the move cutof
 the site, an OSM wastewater tag, or a split site). Flagged-not-moved and not-assessed plants get none.
 correction_made = Y when that location is more than AGREE_M from the ICIS point.
 
-PERMITS LINKED TO MORE THAN ONE PLANT (e.g. a WWTP and its collection system share a permit). The row is
-built from one linked plant: a reviewer-confirmed one first, then a model-confirmed one, then the one whose
-confirmed location is nearest the ICIS point, then the highest score. So the ICIS point counts as right if
-it is at any linked plant's confirmed location.
+PERMITS LINKED TO MORE THAN ONE PLANT (e.g. a WWTP and its collection system share a permit, or a utility's
+permits are linked to all its plants). The row is built from one linked plant: among those with a confirmed
+location, the one nearest the ICIS point (reviewer before model only on a tie); with none confirmed, the
+highest score. So the ICIS point counts as right if it is at any linked plant's confirmed location.
+(Until 2026-12-10 a reviewer-confirmed plant came first whatever its distance: once a reviewer verified
+one HRSD plant, five other HRSD permits pointed at it, 9-81 km away, instead of their own plants.)
 
 Outputs (correction/diagnostics/exports/):
     icis_location_scores_<YYYYMMDD>.csv
@@ -123,9 +125,12 @@ def per_permit(pts: pd.DataFrame, permits: pd.DataFrame | None = None) -> pd.Dat
     and its permit features counted against that plant's confirmed location. No CWNS columns.
     permits: icis_npdes_permits.csv (EXTERNAL_PERMIT_NMBR, FACILITY_NAME, CITY, STATE_CODE)."""
     fac = pts[pts["source"] == FACILITY].copy()
+    fac["_unconf"] = (fac["confirmed_by"] == "").astype(int)
     fac["_rank"] = fac["confirmed_by"].map(CONF_RANK)
     fac["_neg_score"] = -fac["stage1_prob_correct"]
-    fac = (fac.sort_values(["permit_number", "_rank", "distance_m", "_neg_score", "CWNS_ID"], na_position="last")
+    # confirmed first, then the nearest confirmed location; reviewer over model only on a distance tie
+    fac = (fac.sort_values(["permit_number", "_unconf", "distance_m", "_rank", "_neg_score", "CWNS_ID"],
+                           na_position="last")
               .drop_duplicates("permit_number"))
 
     # permit features: distinct coordinates, measured to the chosen plant's confirmed location
