@@ -344,7 +344,10 @@ def publish_one(gis, key: str, zp: Path, source_desc: str, items: dict) -> dict:
                   f"({data_item.id} -> {layer_item.id}); overwriting that layer ...")
             return overwrite(layer_item, data_item.id)
         print(f"  {key}: {zp.name} was uploaded by an earlier attempt ({data_item.id}); replacing its file ...")
-        if not data_item.update(data=str(zp)):
+        # current title too: publishing names the service after it (a refused publish left an over-long one)
+        props = M.item_properties(key, source_desc)
+        props["tags"] = ",".join(DATASETS[key]["tags"])
+        if not data_item.update(item_properties=props, data=str(zp)):
             raise SystemExit(f"{key}: could not replace the file of item {data_item.id}") from e
     try:
         layer_item = data_item.publish()

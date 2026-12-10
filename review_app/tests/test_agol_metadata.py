@@ -14,6 +14,9 @@ from sync import agol_metadata as M
 for k, it in M.ITEMS.items():
     p = M.item_properties(k, "source X")
     assert p["title"].endswith("U.S. EPA (Internal)"), p["title"]
+    # a first publish names the hosted service after the title; a 104-character title was refused
+    # ("Unknown error, please check the data or the title of the item", survey_uncertain, 2026-12-10)
+    assert len(p["title"]) <= 95, (k, len(p["title"]))
     assert 1 <= p["snippet"].count(". ") + 1 <= 3
     d = p["description"]
     assert "Last refreshed" in d and "Last reviewed" in d and M.CONTACT_EMAIL in d and "source X" in d

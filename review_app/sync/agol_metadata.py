@@ -273,7 +273,7 @@ ITEMS = {
     "survey_uncertain": {
         "name": "tpqa_cwns_survey_uncertain",
         "kind": "table",
-        "title": "National 2022 CWNS Wastewater Treatment Plant Locations to Check in the CWNS Survey, U.S. EPA (Internal)",
+        "title": "National 2022 CWNS Treatment Plant Locations to Check in the CWNS Survey, U.S. EPA (Internal)",
         "snippet": ("Table of 2022 Clean Watersheds Needs Survey (CWNS) wastewater treatment plants whose location "
                     "state data coordinators are asked to check in the next CWNS survey, one row per plant. Each "
                     "row gives the reason and our suggested location."),
