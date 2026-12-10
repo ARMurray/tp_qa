@@ -1,7 +1,7 @@
 r"""
 publish_agol.py
 ===============
-Publishes three read-only copies to ArcGIS Online, each from a zipped file geodatabase:
+Publishes four read-only copies to ArcGIS Online, each from a zipped file geodatabase:
 
   master       hosted feature layer: the newest CWNS_Locations layer of the master (Updates.gpkg): every
                facility's CWNS coordinates plus the human verdicts (Verified, Corrected_X/Y, Verified_By,
@@ -10,12 +10,15 @@ Publishes three read-only copies to ArcGIS Online, each from a zipped file geoda
                cwns_corrected_locations.parquet): every plant's best location, its status and where it came from
   icis_scores  hosted table: the newest ICIS-NPDES location export (correction/diagnostics/exports/
                icis_location_scores_<date>.csv, from export_icis_scores.py): one row per NPDES permit
+  survey_uncertain  hosted table: the newest CWNS survey uncertain-locations table (correction/diagnostics/
+               exports/cwns_survey/uncertain_locations_<date>.csv, from build_survey_uncertain.py): one row
+               per plant state coordinators are asked to check
 
     python -m sync.publish_agol --pro                    # build + upload, signed in through ArcGIS Pro
     python -m sync.publish_agol --client-id <ID>         # build + upload, browser sign-in (PIV works)
     python -m sync.publish_agol --build-only             # write the zips, upload nothing
     python -m sync.publish_agol --upload-only --pro      # upload zips an earlier --build-only wrote
-    python -m sync.publish_agol --only icis_scores ...   # one of the three
+    python -m sync.publish_agol --only icis_scores ...   # one of the four
     python -m sync.publish_agol --metadata-only --pro    # re-apply the metadata, data untouched
 
 METADATA (agol_metadata.py, after the Guidance for EPA GeoPlatform Metadata v1.0) is applied on every publish:
@@ -142,7 +145,23 @@ def load_icis_scores():
     return df, f"{p.name} (ICIS-NPDES export)", p
 
 
-LOADERS = {"master": load_master, "corrected": load_corrected, "icis_scores": load_icis_scores}
+def load_survey_uncertain():
+    files = sorted((EXPORTS_DIR / "cwns_survey").glob("uncertain_locations_2*.csv"))
+    if not files:
+        raise FileNotFoundError(f"no cwns_survey/uncertain_locations_<date>.csv in {EXPORTS_DIR} -- run "
+                                f"correction/scripts/build_survey_uncertain.py")
+    p = files[-1]
+    # CWNS IDs keep their leading zeros; built stays the text date it is in the file
+    df = pd.read_csv(p, dtype={"CWNS_ID": str, "STATE_CODE": str, "FACILITY_NAME": str, "status": str,
+                               "status_reason": str, "built": str, "survey_reason": str,
+                               "sent_flag_20261005": str}, keep_default_na=False, na_values=[""])
+    if not df["CWNS_ID"].is_unique:
+        raise SystemExit(f"{p.name}: more than one row per plant -- rerun build_survey_uncertain.py")
+    return df, f"{p.name} (CWNS survey uncertain locations)", p
+
+
+LOADERS = {"master": load_master, "corrected": load_corrected, "icis_scores": load_icis_scores,
+           "survey_uncertain": load_survey_uncertain}
 
 
 def build_zip(key: str) -> tuple[Path, str, str]:

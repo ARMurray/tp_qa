@@ -90,12 +90,14 @@ one found it" usually has several answers. The nearest source has one.
 
 ## Copies for other people: ArcGIS Online
 
-`review_app/sync/publish_agol.py` publishes three items, each from a zipped
+`review_app/sync/publish_agol.py` publishes four items, each from a zipped
 file geodatabase: **master** (hosted feature layer: the master's newest layer,
 CWNS coordinates plus verdicts), **corrected** (hosted feature layer: 13's
-output, every plant's best location, status and source) and **icis_scores**
+output, every plant's best location, status and source), **icis_scores**
 (hosted table: the newest `export_icis_scores.py` export, one row per NPDES
-permit, for the ECHO team). The first run creates them, private; later runs
+permit, for the ECHO team) and **survey_uncertain** (hosted table: the newest
+`build_survey_uncertain.py` table, one row per plant state coordinators are
+asked to check in the CWNS survey; joins on CWNS_ID). The first run creates them, private; later runs
 overwrite the same items, so their ids, URLs and sharing stay put. Item ids
 are kept in `review_app/data/agol_items.json` (committed).
 `close_round --publish-agol` runs it after the master update.

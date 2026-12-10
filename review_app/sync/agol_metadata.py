@@ -161,6 +161,23 @@ ICIS_FIELDS = {
     "n_features_over_250m": ("Permit Features over 250 m", "countOrAmount", "How many of those are more than 250 m from the confirmed location. Blank = no confirmed location yet"),
 }
 
+SURVEY_FIELDS = {
+    "CWNS_ID": ("CWNS ID", "uniqueIdentifier", "Clean Watersheds Needs Survey facility ID (one row per plant); joins to the CWNS facility tables"),
+    "STATE_CODE": ("State", "locationOrPlaceName", "Two-letter state code"),
+    "FACILITY_NAME": ("Facility Name", "nameOrTitle", "CWNS facility name"),
+    "status": ("Status", "typeOrCategory", "The plant's location status in the model output: flagged_not_moved (the model doubts the CWNS coordinates but found no better site), reviewed_unresolved (a reviewer could not place it), moved (the model moved it at high confidence), verified_corrected (a reviewer corrected it), kept_model / kept_osm / kept_site / verified_correct (the CWNS coordinates or the earlier location kept)"),
+    "status_reason": ("Status Reason", "description", "Why the status was given, where there is more to say"),
+    "reported_lat": ("CWNS Latitude", "coordinate", "Latitude reported in CWNS"),
+    "reported_lon": ("CWNS Longitude", "coordinate", "Longitude reported in CWNS"),
+    "out_lat": ("Suggested Latitude", "coordinate", "Our best location: the CWNS coordinates for low_confidence plants, otherwise the new location"),
+    "out_lon": ("Suggested Longitude", "coordinate", "Our best location: the CWNS coordinates for low_confidence plants, otherwise the new location"),
+    "moved_m": ("Moved (m)", "measurement", "Distance from the CWNS coordinates to the suggested location, in metres, for moved and corrected plants"),
+    "built": ("Built", "dateAndTime", "Date the model output behind this table was built"),
+    "survey_reason": ("Survey Reason", "typeOrCategory", "Why the plant is listed: low_confidence (the model could not confirm the CWNS coordinates or place the plant); new_location_model (moved by the model at high confidence since the moved list was sent); new_location_reviewer (corrected by a reviewer, not on the moved list); moved_list_superseded (on the moved list, but today's location is more than 250 m from the one sent)"),
+    "sent_flag_20261005": ("Flag Sent 2026-10-05", "typeOrCategory", "The flag the plant carried in the table sent to the survey contractor on 2026-10-05: moved, uncertain or not sent"),
+    "dist_from_sent_m": ("Distance from Sent Location (m)", "measurement", "Distance from the location sent on 2026-10-05 to the suggested location, in metres. Blank = not sent"),
+}
+
 
 # ---------------------------------------------------------------------------
 # Items
@@ -252,6 +269,30 @@ ITEMS = {
                        "/Categories/Facilities/Permitted and Regulated"],
         "credits": ("icis", "cwns", "parcels", "naip"),
         "fields": ICIS_FIELDS,
+    },
+    "survey_uncertain": {
+        "name": "tpqa_cwns_survey_uncertain",
+        "kind": "table",
+        "title": "National 2022 CWNS Wastewater Treatment Plant Locations to Check in the CWNS Survey, U.S. EPA (Internal)",
+        "snippet": ("Table of 2022 Clean Watersheds Needs Survey (CWNS) wastewater treatment plants whose location "
+                    "state data coordinators are asked to check in the next CWNS survey, one row per plant. Each "
+                    "row gives the reason and our suggested location."),
+        "overview": ("The uncertain-locations table for the CWNS survey, rebuilt from the current model output. It "
+                     "replaces the uncertain flag in the table sent to the survey contractor on 2026-10-05; that "
+                     "table's moved list is closed. Plants are listed when the model could not confirm the CWNS "
+                     "coordinates or place the plant (low_confidence), when the model or a reviewer found a new "
+                     "location since the moved list was sent (new_location_model, new_location_reviewer), or when a "
+                     "moved-list location no longer stands (moved_list_superseded). Plants whose CWNS coordinates "
+                     "are now confirmed are left out."),
+        "use": ("Join to the CWNS facility tables on CWNS_ID. Suggested Latitude / Longitude is the CWNS "
+                "coordinates for low_confidence plants and the new location for the others. Survey Reason says "
+                "what the coordinator is asked to check."),
+        "refresh": "Refreshed when the survey table is rebuilt from a new model output.",
+        "tags": ["CWNS", "Clean Watersheds Needs Survey", "wastewater", "treatment plants", "facility locations",
+                 "location quality assurance", "CWNS survey"],
+        "categories": ["/Categories/Water", "/Categories/Facilities/Permitted and Regulated"],
+        "credits": ("cwns", "icis", "parcels", "naip"),
+        "fields": SURVEY_FIELDS,
     },
 }
 

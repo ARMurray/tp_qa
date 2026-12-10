@@ -24,6 +24,10 @@ Columns: the sent file's, in its order, then `survey_reason`,
 `dist_from_sent_m` (today's location vs the one sent). The new columns come
 last, so a loader built for the sent file's columns can ignore them.
 
+Also published to ArcGIS Online as the hosted table **survey_uncertain**
+(`review_app/sync/publish_agol.py`, which takes the newest
+`uncertain_locations_<date>.csv` here).
+
 Decided by the owner 2026-12-02: plants with a new confident location go in
 this table with that location (the moved list is closed), and moved-list
 plants whose location no longer stands go in too.
